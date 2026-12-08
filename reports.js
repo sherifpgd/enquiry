@@ -7,9 +7,9 @@
 
 const REPORT_TABS = [
   ["overview", "Overview"], ["trends", "Trends"], ["followup", "Follow-up speed"], ["visits", "Visits"],
-  ["pipeline", "Pipeline speed"], ["staff", "Counsellors"], ["sources", "Sources & cost"], ["forecast", "Fees & forecast"],
+  ["pipeline", "Pipeline speed"], ["staff", "Counsellors"], ["sources", "Sources & cost"], ["campaigns", "Campaigns"], ["forecast", "Fees & forecast"],
   ["classes", "Classes & seats"], ["lost", "Lost families"], ["areas", "Areas & transport"], ["nextyear", "Next-year pool"],
-  ["quality", "Data quality"], ["timing", "Enquiry timing"]
+  ["quality", "Data quality"], ["timing", "Enquiry timing"], ["register", "Enquiry register"]
 ];
 // chance (%) that a family at this stage will be admitted – editable on the Fees & forecast tab
 const DEFAULT_PROB = { "New": 5, "No Response": 3, "Contacted": 10, "Interested": 20, "Visit Scheduled": 30, "Visited": 40,
@@ -182,7 +182,10 @@ const REPORTS = {
       ${card("Conversion funnel", barsD(FUNNEL.map(([lab, n]) => [lab, r(V, n)]), () => "var(--s1)", V.length, "Funnel"))}
       ${card("Why families were lost", barsD([...groupBy(lost, l => l.lostReason || "Not recorded").entries()].sort((a, b) => b[1].length - a[1].length), () => "var(--s2)", lost.length, "Lost"))}
     </div>
-    ${card("By source", tbl(["Source", "Enquiries", "Contacted", "Visited", "Admitted", "Conversion"], groupStatsD(V, l => l.source, "Source")))}`;
+    ${card("By source", tbl(["Source", "Enquiries", "Contacted", "Visited", "Admitted", "Conversion"], groupStatsD(V, l => l.source, "Source")))}
+    ${V.some(l => l.sibling) ? card("Sibling families", tbl(["Family", "Enquiries", "Contacted", "Visited", "Admitted", "Conversion"],
+      groupStatsD(V, l => l.sibling === "Yes" ? "Sibling already at school" : l.sibling === "No" ? "New to the school" : "Not asked", "Family")),
+      "Families with a child already at the school usually join more often – call them first.") : ""}`;
   },
 
   trends(c){
@@ -345,6 +348,33 @@ const REPORTS = {
     ${card("Advertising spend", editor || `<p class="hint">Your administrator records advertising spend here.</p>`, "Enter what each source or campaign cost per month. Spend is matched to enquiries by source or campaign name.")}`;
   },
 
+  campaigns(c){
+    const V = c.valid, fm = c.from.slice(0, 7), tm = c.to.slice(0, 7), r = (arr, n) => arr.filter(l => maxRank(l) >= n);
+    const spend = (db.settings.spend || []).filter(s => s.kind === "Campaign" && s.month >= fm && s.month <= tm);
+    const costOf = n => spend.filter(s => s.name === n).reduce((a, s) => a + (+s.amount || 0), 0);
+    const tagged = V.filter(l => l.campaign), adm = r(tagged, 9), total = spend.reduce((a, s) => a + (+s.amount || 0), 0);
+    const C = [...new Set([...tagged.map(l => l.campaign), ...spend.map(s => s.name)])]
+      .map(n => ({ n, arr: tagged.filter(l => l.campaign === n), cost: costOf(n) })).sort((a, b) => b.arr.length - a.arr.length);
+    const span = arr => { if (!arr.length) return "—"; const d = arr.map(l => l.date).sort(); return `<span style="white-space:nowrap">${fmtDate(d[0])}</span>${d.length > 1 && d[d.length - 1] !== d[0] ? ` – <span style="white-space:nowrap">${fmtDate(d[d.length - 1])}</span>` : ""}`; };
+    const step = (arr, n, lab, k) => { const s = r(arr, n); return `${dn(s.length, s, `${k} – ${lab}`)} <span class="muted">${pct(s.length, arr.length)}</span>`; };
+    const row = ({ n, arr, cost }, label) => { const a = r(arr, 9);
+      return [label || esc(n), span(arr), dn(arr.length, arr, `Campaign: ${n}`), step(arr, 1, "contacted", n), step(arr, 3, "visit booked", n), step(arr, 4, "visited", n),
+        dn(a.length, a, `${n} – admitted`), `<b>${pct(a.length, arr.length)}</b>`, cost ? money(cost) : "—", cost && a.length ? `<b>${money(cost / a.length)}</b>` : (cost ? "no admissions yet" : "—")]; };
+    const none = V.filter(l => !l.campaign), top = C.slice(0, 10);
+    return `<div class="grid kpis">
+      ${kpiD(c, "Campaigns", C.length, null, null, { hint: "with enquiries or spend" })}
+      ${kpiD(c, "Enquiries from campaigns", `${dn(tagged.length, tagged, "Campaign enquiries")} <small class="muted">${pct(tagged.length, V.length)}</small>`, null, null)}
+      ${kpiD(c, "Admitted from campaigns", dn(adm.length, adm, "Admitted from campaigns"), null, null)}
+      ${kpiD(c, "Cost per admission", total && adm.length ? money(total / adm.length) : "—", null, null, { hint: total ? `${money(total)} campaign spend` : "record spend in Sources & cost" })}
+    </div>
+    ${top.length ? card("Top campaigns", barChart(top.map(x => x.n), [
+      { name: "Enquiries", color: "var(--s1)", values: top.map(x => x.arr.length) }, { name: "Visited", color: "var(--s2)", values: top.map(x => r(x.arr, 4).length) },
+      { name: "Admitted", color: "var(--s3)", values: top.map(x => r(x.arr, 9).length) }], { label: "Enquiries, visits and admissions per campaign", h: 200 })) : ""}
+    ${card("Every campaign", `<div class="calwrap">${tbl(["Campaign", "Enquiries came in", "Enquiries", "Contacted", "Visit booked", "Visited", "Admitted", "Conversion", "Spend", "Cost / admission"],
+      [...C.map(x => row(x)), ...(none.length && C.length ? [row({ n: "No campaign", arr: none, cost: 0 }, `<span class="muted">No campaign</span>`)] : [])])}</div>`,
+      "Tag enquiries with a campaign (Settings → Lists → Campaigns, the QR / form link, or the enquiry form) to measure each ad, open day or poster. Spend comes from Sources & cost.")}`;
+  },
+
   forecast(c){
     const fees = db.leads.filter(l => c.inR(l.feePaidDate));
     const total = fees.reduce((s, l) => s + feeNum(l), 0);
@@ -473,6 +503,55 @@ const REPORTS = {
       ${kpiD({ hasPrev: false }, "Issues found", issues.filter(i => i[1].length).length, null, null)}</div>
       ${card("Data checks (all enquiries)", tbl(["Check", "Count", "Why it matters"], issues.map(([k, arr, why]) => [esc(k), arr.length ? `<b>${dn(arr.length, arr, k)}</b>` : `<span class="delta good">✓ 0</span>`, `<span class="hint">${esc(why)}</span>`])),
         "Click a number to open the list and fix each record.")}`;
+  },
+
+  // one row per enquiry: dates, every follow-up count, first/last contact, next step and outcome
+  register(c){
+    const sel = (key, pairs) => `<label class="hint">${pairs.label}<select data-ui="${key}" style="width:auto;margin-left:6px">${pairs.opts.map(([v, l]) => `<option value="${esc(v)}" ${String(ui[key] || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
+    const sources = [...new Set(c.L.map(l => l.source).filter(Boolean))].sort();
+    let L = c.L.filter(l => (!ui.regType || l.type === ui.regType) && (!ui.regStage || l.stage === ui.regStage) &&
+      (!ui.regSource || l.source === ui.regSource) && (!ui.regCamp || (ui.regCamp === "__none" ? !l.campaign : l.campaign === ui.regCamp)) && (!ui.regOwner || (ui.regOwner === "__none" ? !l.assignedTo : l.assignedTo === ui.regOwner)));
+    L = L.slice().sort((a, b) => ui.regSort === "old" ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date));
+    const fus = l => l.history.filter(h => h.kind === "followup");
+    const contact = h => h ? `${fmtDate(h.date)}${h.channel ? ` · ${esc(h.channel)}` : ""}${h.outcome ? ` · ${esc(h.outcome)}` : ""}` : `<span class="muted">—</span>`;
+    const total = L.reduce((n, l) => n + fus(l).length, 0), never = L.filter(l => !fus(l).length && l.type === "Admission");
+    const controls = `<div class="regctl noprint">
+      ${sel("regView", { label: "Show", opts: [["", "Table"], ["full", "Table + full follow-up history"]] })}
+      ${sel("regType", { label: "Type", opts: [["", "All"], ["Admission", "Admission"], ["Job", "Job"], ["Other", "Other"]] })}
+      ${sel("regStage", { label: "Stage", opts: [["", "All"], ...STAGE_NAMES.map(s => [s, s])] })}
+      ${sel("regSource", { label: "Source", opts: [["", "All"], ...sources.map(s => [s, s])] })}
+      ${campaignList().length ? sel("regCamp", { label: "Campaign", opts: [["", "All"], ...campaignList().map(s => [s, s]), ["__none", "No campaign"]] }) : ""}
+      ${can("viewAll") ? sel("regOwner", { label: "Assigned", opts: [["", "Anyone"], ...staffNames().map(n => [n, n]), ["__none", "Unassigned"]] }) : ""}
+      ${sel("regSort", { label: "Order", opts: [["", "Newest first"], ["old", "Oldest first"]] })}</div>`;
+    const kpis = `<div class="grid kpis">${kpiD({ hasPrev: false }, "Enquiries listed", dn(L.length, L, "Enquiry register"), null, null)}
+      ${kpiD({ hasPrev: false }, "Follow-ups logged", total, null, null)}
+      ${kpiD({ hasPrev: false }, "Average per enquiry", L.length ? (total / L.length).toFixed(1) : "—", null, null)}
+      ${kpiD({ hasPrev: false }, "Never contacted", dn(never.length, never, "Never contacted"), null, null)}</div>`;
+    const rows = L.map((l, i) => {
+      const f = fus(l), calls = f.filter(h => h.channel === "Call").length, wa = f.filter(h => h.channel === "WhatsApp").length;
+      const outcome = !isOpen(l) ? (l.lostReason ? esc(l.lostReason) : esc(l.stage)) : esc((l.notes || "").slice(0, 60)) + ((l.notes || "").length > 60 ? "…" : "");
+      return [i + 1, `<span style="white-space:nowrap">${fmtDate(l.date)}</span>`,
+        `<a href="#" data-act="drill-open" data-id="${l.id}"><b>${displayName(l)}</b></a>${sibTag(l)}${l.children.length ? `<div class="hint">${esc(l.children.map(k => [k.name, k.cls].filter(Boolean).join(" – ")).join(", "))}</div>` : ""}`,
+        `<span style="white-space:nowrap">${esc(fmtPhone(l.phone) || l.phoneRaw)}</span>`,
+        `${esc(l.source || "—")}${l.campaign ? `<div class="hint">${esc(l.campaign)}</div>` : ""}`, esc(l.assignedTo || "—"), chip(l.stage),
+        `<b>${f.length}</b>${f.length ? `<div class="hint">${calls} call${calls === 1 ? "" : "s"} · ${wa} WA</div>` : ""}`,
+        contact(f[0]), contact(f[f.length - 1]), followLabel(l),
+        l.visitDate ? `${fmtDate(l.visitDate)}${l.visitTime ? " " + esc(l.visitTime) : ""}${maxRank(l) >= 4 ? " ✓" : ""}` : "—",
+        feeNum(l) ? money(feeNum(l)) : (l.feePaidDate ? fmtDate(l.feePaidDate) : "—"), outcome];
+    });
+    const table = card(`Enquiry register – ${L.length} enquir${L.length === 1 ? "y" : "ies"}`,
+      `<div class="calwrap">${tbl(["#", "Date", "Family / children", "Phone", "Source", "Assigned", "Stage", "Follow-ups", "First contact", "Last contact", "Next follow-up", "Visit", "Fee", "Outcome / notes"], rows)}</div>`,
+      "One row per enquiry received in the period. ✓ after a visit date = attended. Click a name to open the enquiry.");
+    if (ui.regView !== "full") return controls + kpis + table;
+    const hist = L.map(l => {
+      const h = [...l.history].reverse();
+      return `<div class="card regcard"><div class="reghead"><b>${displayName(l)}</b> <span class="hint">${esc(fmtPhone(l.phone) || l.phoneRaw)} · enquired ${fmtDate(l.date)} · ${esc(l.source || "no source")}${l.assignedTo ? ` · ${esc(l.assignedTo)}` : ""}</span> ${chip(l.stage)}</div>
+        ${tbl(["Date", "By", "What", "Outcome / stage", "Note"], h.map(x => [`<span style="white-space:nowrap">${fmtDate(x.date)}</span>`, esc(x.by || "—"),
+          esc(x.kind === "followup" ? (x.channel || "Follow-up") : x.kind === "stage" ? "Stage change" : "Note"),
+          esc(x.kind === "stage" ? `${x.stageFrom || ""} → ${x.stageTo || ""}` : (x.outcome || "")) + (x.kind === "followup" && x.stageTo && x.stageTo !== x.stageFrom ? `<div class="hint">→ ${esc(x.stageTo)}</div>` : ""),
+          esc(x.note || "")]))}</div>`;
+    }).join("");
+    return controls + kpis + table + `<h3 style="margin-top:22px">Full follow-up history</h3>` + (hist || `<div class="empty">No enquiries</div>`);
   },
 
   timing(c){
@@ -617,6 +696,11 @@ table.heatmap th{background:none;text-transform:none;padding:1px 3px;text-align:
 table.heatmap td.hm{width:24px;height:18px;padding:0;text-align:center;font-size:7pt;border:0;border-radius:3px}
 .hmkey{display:inline-block;width:70px;height:8px;border-radius:5px;background:linear-gradient(90deg,#dbe8fa,var(--s1))}
 .calwrap{overflow:visible}
+.calwrap table{font-size:7.5pt}
+.calwrap td,.calwrap th{padding:4px 5px}
+.regcard{break-inside:auto}
+.reghead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px;break-after:avoid}
+.regcard table{font-size:7.5pt}
 .av{display:none}
 .endnote{margin-top:14px;padding-top:8px;border-top:1px solid var(--border);color:var(--muted);font-size:7.5pt}
 @media screen{body{max-width:820px;margin:20px auto;padding:0 16px}}`;
@@ -644,7 +728,7 @@ function buildPdfDoc(all){
   drillReg.clear();   // links made while building the PDF are not needed
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(s.schoolName)} – ${esc(title)} – ${esc(todayISO())}</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <style>${PDF_CSS.replace("__FOOT__", foot)}</style></head><body>
+  <style>${PDF_CSS.replace("__FOOT__", foot).replace("size:A4;", !all && ui.repTab === "register" ? "size:A4 landscape;" : "size:A4;")}</style></head><body>
   <div class="cover"><div class="lg">${logo}</div><div><h1>${esc(s.schoolName)}</h1><div class="sub">${esc(title)}</div></div></div>
   <div class="meta"><div><b>Period</b>${esc(period)}</div><div><b>Compared with</b>${c.hasPrev ? esc("the " + c.prevLabel) : "—"}</div><div><b>Prepared by</b>${esc(meName() || "—")}</div><div><b>Printed</b>${esc(printed)}</div></div>
   ${all ? `<div class="card"><h2>Contents</h2><div class="toc">${tabs.map(([, l], i) => `<div><span>${i + 1}</span>${esc(l)}</div>`).join("")}</div></div>` : ""}

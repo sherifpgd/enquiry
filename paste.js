@@ -198,7 +198,12 @@ function parseLeadCsv(text){
 }
 
 /* ---------- everything: returns a list of enquiries ---------- */
+// notes are capped so one huge pasted chat can't exceed a Google Sheets cell (50,000 characters)
+const NOTE_MAX = 3000;
 function parseEnquiries(text){
+  return parseEnquiriesAll(text).map(p => { if (p.notes && p.notes.length > NOTE_MAX) p.notes = p.notes.slice(0, NOTE_MAX) + "…"; return p; });
+}
+function parseEnquiriesAll(text){
   text = String(text || "").trim();
   if (!text) return [];
   const wa = parseWhatsApp(text); if (wa && wa.length) return wa;
@@ -215,8 +220,6 @@ function parseEnquiries(text){
   else if (/^from:.+@/im.test(text)) p._format = "Email";
   return p.phone || p.name ? [p] : [];
 }
-// kept for older calls
-function parseEnquiryText(txt){ return parseEnquiries(txt)[0] || parseBlock(txt); }
 
 /* ---------- the dialog ---------- */
 function pasteForm(prefill){

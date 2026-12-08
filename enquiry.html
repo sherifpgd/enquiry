@@ -98,6 +98,11 @@ button.submit:disabled{opacity:.6;cursor:wait}
           <div><label for="transport">School transport needed?</label>
             <select id="transport" name="transport"><option value="">Not sure</option><option>Yes</option><option>No</option></select></div>
         </div>
+        <div class="row2">
+          <div><label for="sibling">Brother or sister already at our school?</label>
+            <select id="sibling" name="sibling"><option value="">Choose</option><option>Yes</option><option>No</option></select></div>
+          <div id="sibwrap" hidden><label for="siblingInfo">Their name &amp; class</label><input id="siblingInfo" name="siblingInfo" placeholder="e.g. Aisha, G3"></div>
+        </div>
         <label for="location">Area you live in <span class="opt">(optional)</span></label>
         <input id="location" name="location" placeholder="e.g. Shabiya, Muroor">
       </div>
@@ -160,6 +165,7 @@ const syncType = () => {
 };
 document.querySelectorAll('input[name="type"]').forEach(r => r.addEventListener("change", syncType));
 syncType();
+document.getElementById("sibling").addEventListener("change", e => { document.getElementById("sibwrap").hidden = e.target.value !== "Yes"; });
 
 function buildMessage(q){
   const lines = [`*${q.type === "Job" ? "Job" : "Admission"} Enquiry – ${C.school}*`, `Parent: ${q.name}`, `Phone: ${q.phone}`];
@@ -169,6 +175,7 @@ function buildMessage(q){
     q.children.forEach((k, i) => lines.push(`Child ${i + 1}: ${k.name || "-"} – ${k.cls || "-"}`));
     if (q.academicYear) lines.push(`Academic year: ${q.academicYear}`);
     if (q.transport) lines.push(`Transport: ${q.transport}`);
+    if (q.sibling) lines.push(`Sibling at school: ${q.sibling}${q.siblingInfo ? " (" + q.siblingInfo + ")" : ""}`);
   } else lines.push("Type: Job");
   if (q.source) lines.push(`Source: ${q.source}`);
   if (q.campaign) lines.push(`Campaign: ${q.campaign}`);
@@ -182,10 +189,11 @@ $("#f").addEventListener("submit", async e => {
   const q = {
     type: f.type.value, name: f.name.value.trim(), phone: f.phone.value.trim(), email: f.email.value.trim(),
     location: f.location.value.trim(), academicYear: f.academicYear.value, transport: f.transport.value,
+    sibling: f.sibling.value, siblingInfo: f.sibling.value === "Yes" ? f.siblingInfo.value.trim() : "",
     source: SRC || f.source.value || "Online form", campaign: CAMP, message: f.message.value.trim(), website: f.website.value,
     children: [...document.querySelectorAll(".kid")].map(r => ({ name: r.querySelector(".kn").value.trim(), cls: r.querySelector(".kc").value })).filter(k => k.name || k.cls)
   };
-  if (q.type === "Job") q.children = [];
+  if (q.type === "Job") { q.children = []; q.sibling = ""; q.siblingInfo = ""; }
   if (!q.name) { err.textContent = "Please enter your name."; f.name.focus(); return; }
   if (q.phone.replace(/\D/g, "").length < 8) { err.textContent = "Please enter a valid mobile number."; f.phone.focus(); return; }
   if (q.type !== "Job" && !q.children.some(k => k.cls)) { err.textContent = "Please choose the class you are enquiring for."; document.querySelector(".kc").focus(); return; }

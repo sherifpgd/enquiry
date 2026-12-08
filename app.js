@@ -29,14 +29,16 @@ const ROLES = {
   Manager:    ["edit","viewAll","delete","export","import","reports","activity","assign","bulk"],
   Counsellor: ["edit","reports","bulk"],
   Reception:  ["edit","viewAll","assign"],
-  Partner:    ["viewAll","reports"]
+  Partner:    ["viewAll","reports"],
+  Marketing:  ["reports"]      // view only; the server sends only social-media enquiries
 };
 const ROLE_INFO = {
   Admin: "Everything, including users, settings, import and delete",
   Manager: "All enquiries, reports, activity log, assign, export and delete",
   Counsellor: "Only their own and unassigned enquiries. Cannot delete or export",
   Reception: "Capture enquiries, book visits and assign them to counsellors",
-  Partner: "View only: see and filter all enquiries, their details and reports. Cannot add, edit, delete, message or export. Can change their own password"
+  Partner: "View only: see and filter all enquiries, their details and reports. Cannot add, edit, delete, message or export. Can change their own password",
+  Marketing: "View only, and only enquiries from social media sources (set in Settings → Lists): their details and reports. Cannot add, edit, delete, message or export"
 };
 // actions that change data or contact families – blocked for view-only roles
 const EDIT_ACTS = new Set(["new","paste","paste-go","paste-clip","bulk-save","fr-send","resched","fresched","edit","log","call","wa","wa-send","book","visited","noshow","snooze","stage","to-adm","to-job",
@@ -56,9 +58,11 @@ const DEFAULT_SETTINGS = {
   classes: "Pre-KG, KG1, KG2, G1, G2, G3, G4, G5, G6, G7, G8, G9, G10, G11, G12",
   lostReasons: "Fees too high, Distance / transport, Curriculum preference, Chose another school, No response, Seat not available, Age / eligibility, Relocating, Other",
   docsList: "Birth certificate, Passport & visa copy, Emirates ID copy, Previous report card, Transfer certificate, Photographs, Vaccination record",
+  campaigns: "",
+  marketingSources: "Social Media, Instagram, Facebook, TikTok, Snapchat, YouTube, LinkedIn, X / Twitter, Lead ad",
   jobKeywords: "job, jobs, vacancy, vacancies, teacher post, teaching post, cv, resume, career, careers, hiring, recruitment, salary, apply for teacher, staff requirement",
   visitDays: [1,2,3,4,5], visitSlots: "09:00, 10:00, 11:00, 12:00, 13:00", slotCapacity: 2,
-  seats: {},
+  seats: {}, targets: {},
   swapDates: true,
   blockPastFollowUp: true,
   avgFee: "", stuckDays: 10, reportEmails: "", reportRecipients: [], spend: [], stageProb: {},
@@ -78,7 +82,7 @@ const DEFAULT_SETTINGS = {
 let db = load();
 let local = readJSON(KEY + ".local", { syncUrl:"", session:null, me:"", lastSync:"", notifiedDay:"" });
 const ui = Object.assign({ view:"dashboard", q:"", status:"All", type:"All", stage:"", source:"", owner:"", heat:"", sort:"date-desc",
-  range:"all", calWeek:0, rep:"month", repTab:"overview", repFrom:"", repTo:"", seatYear:"", filtersOpen:false, actRange:"7", actUser:"", actType:"", actQ:"" }, readJSON(KEY + ".ui", {}));
+  range:"all", calWeek:0, rep:"month", repTab:"overview", regView:"", regType:"", regStage:"", regSource:"", regOwner:"", regSort:"", regCamp:"", campaign:"", sib:"", repFrom:"", repTo:"", seatYear:"", filtersOpen:false, actRange:"7", actUser:"", actType:"", actQ:"" }, readJSON(KEY + ".ui", {}));
 let sel = new Set();
 let drawerId = null;
 let bulk = null;
@@ -101,6 +105,7 @@ function mergeSettings(s){
   const out = Object.assign({}, JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), s);
   out.tpl = Object.assign({}, DEFAULT_SETTINGS.tpl, s.tpl || {});
   out.seats = Object.assign({}, s.seats || {});
+  out.targets = Object.assign({}, s.targets || {});
   out.spend = Array.isArray(s.spend) ? s.spend : [];
   out.reportRecipients = Array.isArray(s.reportRecipients) ? s.reportRecipients
     : list(s.reportEmails).map(email => ({ email, freq: "weekly", sections: ["all"] }));
@@ -116,7 +121,7 @@ function migrateLead(l){
     for (let i = 0; i < n; i++) l.children.push({ id: uid(), name: names[i] || "", cls: normCls(cls[i] || "") });
   }
   delete l.classes; delete l.student;
-  const defs = { email:"", campaign:"", transport:"", lostReason:"", visitTime:"", assessmentDate:"", feePaidDate:"", feeAmount:"",
+  const defs = { email:"", campaign:"", sibling:"", siblingInfo:"", visitReminded:"", transport:"", lostReason:"", visitTime:"", assessmentDate:"", feePaidDate:"", feeAmount:"",
     assignedTo:"", academicYear:"", notes:"", location:"", name:"", phone:"", phoneRaw:"", nextFollowUp:"", visitDate:"", type:"Admission", stage:"New" };
   for (const [k, v] of Object.entries(defs)) if (l[k] == null) l[k] = v;
   if (!l.docs || typeof l.docs !== "object") l.docs = {};
@@ -184,11 +189,14 @@ const isOpen = l => !CLOSED.has(l.stage);
 const isActive = l => l.type === "Admission" && isOpen(l);
 const displayName = l => l.name ? esc(l.name) : (kidNames(l) ? esc(kidNames(l)) : `<span class="muted">Unnamed</span>`);
 const plainName = l => l.name || kidNames(l) || "Unnamed";
+// campaigns set up in Settings first, then any other names typed on enquiries
+const campaignList = () => [...new Set([...list(db.settings.campaigns), ...db.leads.map(l => l.campaign).filter(Boolean)])];
+const sibTag = l => l.sibling === "Yes" ? ` <span class="tag sib" title="${esc(l.siblingInfo || "Has a brother or sister at the school")}">Sibling</span>` : "";
 const chip = st => `<span class="chip" style="color:${STAGE_COLOR[st]||"#64748b"};background:color-mix(in srgb, ${STAGE_COLOR[st]||"#64748b"} 14%, transparent)">${esc(st)}</span>`;
 function toast(msg){ const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2800); }
 function staff(){
   if (syncOn() && Array.isArray(db.users) && db.users.length)
-    return db.users.filter(u => u.active && u.role !== "Reception" && u.role !== "Partner").map(u => ({ name: u.name, phone: normPhone(u.phone), email: u.email || "" }));
+    return db.users.filter(u => u.active && ["Admin", "Manager", "Counsellor"].includes(u.role)).map(u => ({ name: u.name, phone: normPhone(u.phone), email: u.email || "" }));
   return String(db.settings.counsellors || "").split(/\n/).map(s => s.trim()).filter(Boolean).map(line => {
     const [name, phone, email] = line.split("|").map(x => (x || "").trim());
     return { name, phone: normPhone(phone), email: email || "" };
@@ -254,6 +262,7 @@ function scoreOf(l){
   s -= consecutiveNoAnswer(l) * 8;
   if (l.stage === "Next Year") s -= 20;
   if (l.children.length > 1) s += 5;
+  if (l.sibling === "Yes") s += 10;   // families with a child already here join far more often
   if (l.visitDate && l.visitDate >= t) s += 10;
   return s;
 }
@@ -320,6 +329,10 @@ async function flush(){
     local.lastSync = new Date().toISOString(); saveLocal();
     setSync("ok");
     if ((r.denied || []).length) toast(`${r.denied.length} change${r.denied.length === 1 ? " was" : "s were"} not allowed for your role and were undone`);
+    if ((r.stale || []).length) {   // someone else saved the same enquiry first: say so instead of silently reloading
+      const names = r.stale.map(id => { const l = db.leads.find(x => x.id === id); return l ? plainName(l) : ""; }).filter(Boolean);
+      toast(`${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}: changed by someone else at the same time – please check and redo your change`);
+    }
     if ((r.stale || []).length || (r.denied || []).length) { syncState.busy = false; await pull(true); }
   } catch(e){ if (e.code !== "AUTH") { setSync("error", e.message); scheduleFlush(30000); } }
   finally { syncState.busy = false; }
@@ -328,7 +341,12 @@ async function pull(quiet){
   if (!syncOn() || syncState.busy) return;
   syncState.busy = true; setSync("busy");
   try {
-    const r = await api("list");
+    // only what changed since the last pull; a full download when the app opens and every 20th pull (~15 min)
+    pull.n = (pull.n || 0) + 1;
+    const since = pull.n % 20 === 1 ? "" : (syncState.since || "");
+    const r = await api("list", since ? { since } : {});
+    if (r.serverTime) syncState.since = r.serverTime;
+    for (const id of r.hidden || []) db.leads = db.leads.filter(l => l.id !== id || db.dirty.includes(id));
     const dirty = new Set(db.dirty), map = new Map(db.leads.map(l => [l.id, l]));
     const remoteIds = new Set();
     let added = 0;
@@ -388,6 +406,7 @@ function startSession(r, username){
     } else { db.leads = []; db.dirty = []; }
   } else if (!db.cacheUser) { db.leads = []; db.dirty = []; }
   db.cacheUser = r.user.username;
+  syncState.since = ""; pull.n = 0;   // a new sign-in always starts with a full download
   local.session = { token: r.session, user: r.user };
   saveLocal(); save();
   hideLogin();
@@ -504,6 +523,8 @@ function mapHeader(hdr){
 }
 function importRows(hdr, rows, swap){
   const idx = mapHeader(hdr);
+  // the day/month fix is only for the original enquiry sheet (OPEN / END / JOB ENQUIRY columns), never for our own exports
+  swap = !!swap && (idx.open != null || idx.end != null || idx.job != null);
   if (idx.phone == null && idx.name == null) throw new Error("Could not find a NAME or CONTACT NUMBER column.");
   const S = v => v == null ? "" : String(v).trim();
   const nill = v => /^(nil+|na|n\/a|-+|none)$/i.test(S(v)) ? "" : S(v);
@@ -608,7 +629,7 @@ function exportRows(leads){
   return (leads || db.leads).slice().sort((a, b) => a.date.localeCompare(b.date)).map((l, i) => ({
     "Sl No": i + 1, "Date": l.date, "Parent Name": l.name, "Student Name": kidNames(l), "Class": classesOf(l), "Phone": fmtPhone(l.phone) || l.phoneRaw,
     "Email": l.email, "Location": l.location, "Transport": l.transport, "Enquiry Type": l.type, "Academic Year": l.academicYear,
-    "Source": l.source, "Campaign": l.campaign, "Stage": l.stage, "Lead Score": heatOf(l), "Lost Reason": l.lostReason,
+    "Source": l.source, "Campaign": l.campaign, "Sibling at school": l.sibling, "Sibling details": l.siblingInfo, "Stage": l.stage, "Lead Score": heatOf(l), "Lost Reason": l.lostReason,
     "Next Follow-up": l.nextFollowUp, "Visit Date": l.visitDate, "Visit Time": l.visitTime, "Assessment Date": l.assessmentDate,
     "Documents": `${docList().filter(d => l.docs[d]).length}/${docList().length}`, "Fee Paid Date": l.feePaidDate, "Fee Amount": l.feeAmount,
     "Assigned To": l.assignedTo, "Notes": l.notes, "Follow-ups Done": l.history.filter(h => h.kind === "followup").length,
@@ -639,6 +660,47 @@ function fillTpl(tpl, l){
   return String(tpl || "").replace(/\{(\w+)\}/g, (m, k) => k in map ? map[k] : m);
 }
 function waLink(phone, msg){ return `https://wa.me/${phone || ""}?text=${encodeURIComponent(msg)}`; }
+
+/* ---------- possible duplicates: the same family entered twice (e.g. father's and mother's number) ---------- */
+const normName = s => String(s || "").toLowerCase().replace(/[^\p{L} ]/gu, " ").replace(/\s+/g, " ").trim();
+function dupReason(a, b){
+  if (a.phone && a.phone === b.phone) return "same phone number";
+  if (a.email && b.email && a.email.toLowerCase() === b.email.toLowerCase()) return "same email";
+  const pa = normName(a.name), pb = normName(b.name);
+  const kids = new Set((a.children || []).map(k => normName(k.name)).filter(n => n.length >= 3));
+  // same child = same name and (if both are known) same class; a one-word name like "Mohammed" also needs the parent to match
+  const kid = (b.children || []).find(k => { const n = normName(k.name); if (!kids.has(n)) return false;
+    const j = a.children.find(x => normName(x.name) === n); return !(j.cls && k.cls && j.cls !== k.cls); });
+  if (kid && (normName(kid.name).includes(" ") || !pa || !pb || pa.split(" ")[0] === pb.split(" ")[0])) return `same child (${kid.name})`;
+  if (pa.includes(" ") && pa === pb && (a.children || []).some(k => k.cls && (b.children || []).some(j => j.cls === k.cls))) return "same parent name and class";
+  return "";
+}
+function possibleDups(l){
+  const skip = new Set(l.notDup || []);
+  return db.leads.filter(x => x.id !== l.id && !skip.has(x.id) && !(x.notDup || []).includes(l.id))
+    .map(x => ({ x, why: dupReason(l, x) })).filter(d => d.why);
+}
+// keep = the record that stays; other's children, history, notes, documents and missing details move into it, then other is deleted
+function mergeLeads(keep, other){
+  const now = new Date().toISOString(), t = todayISO();
+  other.children.forEach(k => { if (!keep.children.some(c => normName(c.name) === normName(k.name) && (c.cls || "") === (k.cls || ""))) keep.children.push(k); });
+  ["name","email","location","source","campaign","transport","academicYear","assignedTo","sibling","siblingInfo","assessmentDate","feePaidDate","feeAmount"].forEach(f => { if (!keep[f] && other[f]) keep[f] = other[f]; });
+  if (!keep.visitDate && other.visitDate) { keep.visitDate = other.visitDate; keep.visitTime = other.visitTime; }
+  Object.keys(other.docs || {}).forEach(d => { if (other.docs[d]) keep.docs[d] = other.docs[d]; });
+  if (other.date && other.date < keep.date) keep.date = other.date;
+  const extra = [other.phone && other.phone !== keep.phone ? `Other number: ${fmtPhone(other.phone)}` : "", other.notes].filter(Boolean).join("\n");
+  if (extra && !keep.notes.includes(extra)) keep.notes = [keep.notes, extra].filter(Boolean).join("\n");
+  keep.history = [...keep.history, ...other.history].sort((a, b) => String(a.at || a.date).localeCompare(String(b.at || b.date)));
+  keep.history.push({ id: uid(), at: now, date: t, kind: "note", by: meName(), note: `Merged with duplicate record ${plainName(other)} (${fmtPhone(other.phone) || "no phone"}, enquired ${fmtDate(other.date)})` });
+  // the further-along stage wins (a lost duplicate never closes an open family)
+  if (other.stage in RANK && RANK[other.stage] > (RANK[keep.stage] ?? -1)) changeStage(keep, other.stage, { silent: true });
+  if (isActive(keep) && other.nextFollowUp && (!keep.nextFollowUp || other.nextFollowUp < keep.nextFollowUp) && other.nextFollowUp >= t) keep.nextFollowUp = other.nextFollowUp;
+  logAct("Enquiries merged", keep, `${plainName(other)} · ${fmtPhone(other.phone)}`);
+  touch(keep);
+  db.leads = db.leads.filter(x => x.id !== other.id); db.dirty = db.dirty.filter(x => x !== other.id); db.deletedQ.push(other.id);
+  save();
+}
+const reminded = l => !!l.visitDate && l.visitReminded === l.visitDate;
 function myLists(name){
   const t = todayISO(), tm = addDays(t, 1);
   const mine = db.leads.filter(l => owns(l, name));
@@ -664,7 +726,7 @@ function dailyText(name){
   if (parts.length === 1) parts.push("\nNo follow-ups due today. 🎉");
   return parts.join("\n");
 }
-// parseEnquiryText / pasteForm live in paste.js
+// the paste reader and its dialog live in paste.js
 
 /* =====================================================================
    RENDERING
@@ -745,6 +807,7 @@ function renderDashboard(){
       </div></div>
     <div class="acts"><button class="btn" data-act="daily-lists">Send daily lists</button>${"Notification" in window && Notification.permission !== "granted" ? `<button class="btn" data-act="notif">Turn on reminders</button>` : ""}</div>
   </div>
+  ${(() => { const due = M.visitsTomorrow.filter(l => !reminded(l)); return due.length && can("edit") && new Date().getHours() >= 12 ? `<div class="warnbox" style="margin:10px 0">${due.length} famil${due.length === 1 ? "y visiting tomorrow has" : "ies visiting tomorrow have"} not had a reminder yet. ${due.length > 1 ? `<a href="#" data-act="bulk-ids" data-tpl="Visit reminder" data-ids="${due.map(l => l.id).join(",")}">Remind them now</a>` : `<a href="#" data-act="wa" data-id="${due[0].id}" data-tpl="Visit reminder">Send the reminder</a>`}</div>` : ""; })()}
   ${unassigned && staffNames().length > 1 ? `<div class="warnbox" style="margin:10px 0">${unassigned} open leads are not assigned to anyone. <a href="#" data-act="goto" data-f='{"owner":"__none","status":"Open","type":"Admission"}'>Assign them</a></div>` : ""}
   <div class="grid kpis" style="margin-top:14px">
     ${k("Total enquiries", L.length, `data-act="goto" data-f='{"type":"All","status":"All"}'`)}
@@ -765,6 +828,7 @@ function renderDashboard(){
     </div>
     <div class="card"><h2>Lead source</h2>${bars(countBy(L, l => l.source || "Unknown"))}</div>
     <div class="card"><h2>Class demand (admission leads)</h2>${bars(countBy(adm, l => l.children.map(c => c.cls)))}</div>
+    <div class="card"><h2>Admission target${seatYear() !== "__all" ? ` · ${esc(seatYear())}` : ""}</h2>${targetCard()}</div>
     <div class="card"><h2>Seats filled</h2>${seatMini()}</div>
   </div>`;
 }
@@ -775,7 +839,7 @@ function leadCard(l, extra = ""){
   const wa = l.phone ? `<button class="btn sm wa" data-act="wa" data-id="${l.id}">WhatsApp</button>` : "";
   const call = l.phone ? `<a class="btn sm" href="tel:+${l.phone}" data-act="call" data-id="${l.id}">Call</a>` : "";
   return `<div class="lc">
-    <div class="h"><div class="who">${avatar(l)}<div style="min-width:0"><div class="nm" data-act="open" data-id="${l.id}">${heatTag(l)} ${displayName(l)}</div>
+    <div class="h"><div class="who">${avatar(l)}<div style="min-width:0"><div class="nm" data-act="open" data-id="${l.id}">${heatTag(l)} ${displayName(l)}${sibTag(l)}</div>
       <div class="meta">${esc(fmtPhone(l.phone) || l.phoneRaw)}${classesOf(l) ? ` · ${esc(classesOf(l))}` : ""}${l.location ? ` · ${esc(l.location)}` : ""}${l.transport === "Yes" ? ` · 🚌` : ""}${l.assignedTo ? ` · ${esc(l.assignedTo)}` : ""}</div></div></div>${chip(l.stage)}</div>
     <div class="meta">${isActive(l) ? "Follow-up: " : ""}${followLabel(l)}${l.visitDate ? ` · Visit: <b>${fmtDate(l.visitDate)}${l.visitTime ? " " + esc(l.visitTime) : ""}</b>` : ""} · Enquired ${fmtDate(l.date)}</div>
     ${last ? `<div class="last"><span class="muted">${fmtDate(last.date)}:</span> ${esc([last.channel, last.outcome].filter(Boolean).join(" · "))}${last.note ? ` — ${esc(last.note)}` : ""}</div>` : ""}
@@ -807,6 +871,8 @@ function filteredLeads(){
     (!ui.source || l.source === ui.source) &&
     (!ui.owner || (ui.owner === "__none" ? !l.assignedTo : l.assignedTo === ui.owner)) &&
     (!ui.heat || heatOf(l) === ui.heat) &&
+    (!ui.sib || l.sibling === "Yes") &&
+    (!ui.campaign || (ui.campaign === "__none" ? !l.campaign : l.campaign === ui.campaign)) &&
     (!q || [l.name, kidNames(l), classesOf(l), l.location, l.notes, l.source, l.campaign, l.assignedTo, l.email].join(" ").toLowerCase().includes(q) || (qd.length >= 3 && (l.phone || "").includes(qd)))
   );
   const s = { "date-desc": (a, b) => b.date.localeCompare(a.date), "date-asc": (a, b) => a.date.localeCompare(b.date),
@@ -820,7 +886,7 @@ function renderLeads(){
   const opt = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(v => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
   const sel_ = (key, pairs) => `<select data-ui="${key}">${pairs.map(([v, l]) => `<option value="${v}" ${ui[key] === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const allSel = L.length && L.every(l => sel.has(l.id));
-  const nf = ["status","type","stage","source","owner","heat"].filter(k => ui[k] && ui[k] !== "All").length;
+  const nf = ["status","type","stage","source","owner","heat","sib","campaign"].filter(k => ui[k] && ui[k] !== "All").length;
   return topbar("All enquiries", can("export") ? `<button class="btn noprint desk-only" data-act="export-xlsx">Export Excel</button>` : "") + `
   <div class="filters ${isMobile() && !ui.filtersOpen ? "collapsed" : ""}">
     <input class="q" type="search" placeholder="Search name, phone, area, notes…" value="${esc(ui.q)}" data-ui="q">
@@ -831,6 +897,8 @@ function renderLeads(){
     <select data-ui="source">${opt(sources, ui.source, "All sources")}</select>
     ${can("viewAll") ? sel_("owner", [["","Anyone"], ...staffNames().map(n => [esc(n), esc(n)]), ["__none","Unassigned"]]) : ""}
     ${sel_("heat", [["","Any score"],["Hot","Hot"],["Warm","Warm"],["Cold","Cold"]])}
+    ${sel_("sib", [["","Any family"],["Yes","Sibling at school"]])}
+    ${campaignList().length ? sel_("campaign", [["","All campaigns"], ...campaignList().map(c => [esc(c), esc(c)]), ["__none","No campaign"]]) : ""}
     ${sel_("sort", [["date-desc","Newest first"],["date-asc","Oldest first"],["due","Follow-up due"],["score","Lead score"],["name","Name A–Z"]])}
   </div>
   ${bulkBar()}
@@ -840,7 +908,7 @@ function renderLeads(){
   ${L.map(l => `<tr data-act="open" data-id="${l.id}">
     <td><input type="checkbox" data-act="sel" data-id="${l.id}" ${sel.has(l.id) ? "checked" : ""}></td>
     <td>${fmtDate(l.date)}</td>
-    <td>${heatTag(l)} <b>${displayName(l)}</b>${l.name && kidNames(l) ? `<div class="hint">${esc(kidNames(l))}</div>` : ""}${l.type !== "Admission" ? ` <span class="tag">${esc(l.type)}</span>` : ""}</td>
+    <td>${heatTag(l)} <b>${displayName(l)}</b>${sibTag(l)}${l.name && kidNames(l) ? `<div class="hint">${esc(kidNames(l))}</div>` : ""}${l.type !== "Admission" ? ` <span class="tag">${esc(l.type)}</span>` : ""}</td>
     <td>${esc(fmtPhone(l.phone) || l.phoneRaw)}</td><td>${esc(classesOf(l))}</td><td>${esc(l.source)}${l.campaign ? `<div class="hint">${esc(l.campaign)}</div>` : ""}</td><td>${chip(l.stage)}</td>
     <td>${followLabel(l)}</td>
     <td><div class="acts">${l.phone ? `<button class="btn sm wa" data-act="wa" data-id="${l.id}">WA</button>` : ""}<button class="btn sm" data-act="log" data-id="${l.id}">Log</button></div></td>
@@ -903,7 +971,9 @@ function renderCalendar(){
   ${isMobile() ? dayList : `<div class="calwrap"><table class="cal"><thead><tr><th></th>${days.map(d => `<th class="${d === t ? "today" : ""}">${fmtShort(d)}</th>`).join("")}</tr></thead>
   <tbody>${slots.map(s => `<tr><th>${s ? esc(s) : "Any time"}</th>${days.map(d => cell(d, s)).join("")}</tr>`).join("")}</tbody></table></div>`}
   ${sec("Visits today", todays, attended)}
-  ${sec("Visits tomorrow – send reminders", tomorrow, l => `<button class="btn sm wa" data-act="wa" data-id="${l.id}" data-tpl="Visit reminder">Send reminder</button>`, "", tomorrow.length > 1 ? `<button class="btn sm" data-act="bulk-ids" data-tpl="Visit reminder" data-ids="${tomorrow.map(l => l.id).join(",")}">Remind all</button>` : "")}
+  ${sec("Visits tomorrow – send reminders", tomorrow, l => reminded(l) ? `<span class="tag ok">✓ Reminder sent</span><button class="btn sm" data-act="wa" data-id="${l.id}" data-tpl="Visit reminder">Send again</button>` : `<button class="btn sm wa" data-act="wa" data-id="${l.id}" data-tpl="Visit reminder">Send reminder</button>`,
+    tomorrow.length ? `${tomorrow.filter(reminded).length} of ${tomorrow.length} reminded. The counsellor also gets a 5 PM email with one-tap reminder links.` : "",
+    tomorrow.filter(l => !reminded(l)).length > 1 ? `<button class="btn sm" data-act="bulk-ids" data-tpl="Visit reminder" data-ids="${tomorrow.filter(l => !reminded(l)).map(l => l.id).join(",")}">Remind all not sent</button>` : "")}
   ${sec("Visit date passed – confirm attendance", missed, attended, "Mark as visited, or record a no-show to reschedule.")}
   ${sec("Interested – visit not booked yet", nodate, l => `<button class="btn sm" data-act="book" data-id="${l.id}">Book visit</button>`)}`;
 }
@@ -919,7 +989,8 @@ function seatStats(){
     const process = kids(l => ["Application","Assessment","Documents"].includes(l.stage));
     const pipeline = kids(l => isOpen(l) && (RANK[l.stage] ?? 0) <= 4 && l.stage !== "Next Year");
     const cap = +db.settings.seats[c] || 0;
-    return { c, cap, confirmed, process, pipeline, avail: cap ? cap - confirmed : null };
+    const target = +(db.settings.targets || {})[c] || 0;
+    return { c, cap, target, confirmed, process, pipeline, avail: cap ? cap - confirmed : null };
   });
 }
 function seatMini(){
@@ -927,19 +998,32 @@ function seatMini(){
   if (!S.length) return `<div class="muted">Set seats per class in the <a href="#" data-act="nav" data-view="seats">Seats</a> page.</div>`;
   return bars(S.map(s => [s.c, s.confirmed]), k => { const s = S.find(x => x.c === k); return s.confirmed >= s.cap ? "var(--danger)" : s.confirmed / s.cap >= .9 ? "var(--warn)" : "var(--ok)"; }, k => ` / ${S.find(x => x.c === k).cap}`);
 }
+// admissions against the target per class (a class without a target aims to fill its seats)
+function targetCard(){
+  const tgt = s => s.target || s.cap;
+  const S = seatStats().filter(tgt);
+  if (!S.length) return `<div class="muted">Set an admission target for each class on the <a href="#" data-act="nav" data-view="seats">Seats</a> page.</div>`;
+  const sum = f => S.reduce((n, s) => n + f(s), 0);
+  const T = sum(tgt), C = sum(s => s.confirmed), P = sum(s => s.process), need = sum(s => Math.max(0, tgt(s) - s.confirmed));
+  const p = Math.min(100, C / T * 100);
+  return `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><b style="font-size:24px">${C}</b><span class="muted">of ${T} admitted · ${Math.round(C / T * 100)}%</span></div>
+    <div class="track" style="margin:8px 0"><div class="fill" style="width:${p}%;background:${p >= 100 ? "var(--ok)" : "var(--s1)"}"></div></div>
+    <p class="hint" style="margin:0 0 10px">${need ? `<b>${need} more</b> needed` : "Target reached 🎉"} · ${P} in process (application to documents)</p>
+    <div class="bars">${S.map(s => `<div class="row"><span class="lbl">${esc(s.c)}</span><div class="track"><div class="fill" style="width:${Math.min(100, s.confirmed / tgt(s) * 100)}%;background:${s.confirmed >= tgt(s) ? "var(--ok)" : "var(--s1)"}"></div></div><b>${s.confirmed} / ${tgt(s)}</b></div>`).join("")}</div>`;
+}
 function renderSeats(){
   const S = seatStats(), yr = seatYear();
   const years = [...new Set([db.settings.academicYear, ...db.leads.map(l => l.academicYear).filter(Boolean)])];
   const tot = k => S.reduce((n, s) => n + (s[k] || 0), 0);
   return topbar("Seat availability", `<select data-ui="seatYear" style="width:auto">${years.map(y => `<option ${y === yr ? "selected" : ""}>${esc(y)}</option>`).join("")}<option value="__all" ${yr === "__all" ? "selected" : ""}>All years</option></select>`) + `
-  <p class="hint">Enter the number of seats for each class. <b>Confirmed</b> = children at Fee Paid or Admitted. <b>In process</b> = Application, Assessment or Documents. <b>Pipeline</b> = open enquiries before application. Enquiries without an academic year are counted in every year.</p>
-  <table class="seat"><thead><tr><th>Class</th><th>Seats</th><th>Confirmed</th><th>In process</th><th>Pipeline</th><th>Available</th><th style="width:30%">Filled</th></tr></thead><tbody>
+  <p class="hint">Enter the number of seats for each class, and the <b>Target</b> = how many admissions you aim for (blank = fill the seats); the Dashboard shows progress. <b>Confirmed</b> = children at Fee Paid or Admitted. <b>In process</b> = Application, Assessment or Documents. <b>Pipeline</b> = open enquiries before application. Enquiries without an academic year are counted in every year.</p>
+  <table class="seat"><thead><tr><th>Class</th><th>Seats</th><th>Target</th><th>Confirmed</th><th>In process</th><th>Pipeline</th><th>Available</th><th style="width:30%">Filled</th></tr></thead><tbody>
   ${S.map(s => { const p = s.cap ? Math.min(100, s.confirmed / s.cap * 100) : 0; const col = !s.cap ? "var(--border)" : p >= 100 ? "var(--danger)" : p >= 90 ? "var(--warn)" : "var(--ok)";
-    return `<tr><td><b>${esc(s.c)}</b></td><td><input type="number" min="0" data-seat="${esc(s.c)}" value="${s.cap || ""}" placeholder="—" style="width:80px"></td>
+    return `<tr><td><b>${esc(s.c)}</b></td><td><input type="number" min="0" data-seat="${esc(s.c)}" value="${s.cap || ""}" placeholder="—" style="width:80px"></td><td><input type="number" min="0" data-target="${esc(s.c)}" value="${s.target || ""}" placeholder="—" style="width:80px" title="Admissions you aim for in ${esc(s.c)}"></td>
     <td>${s.confirmed}</td><td>${s.process}</td><td>${s.pipeline}</td>
     <td>${s.avail == null ? `<span class="muted">—</span>` : s.avail <= 0 ? `<span class="chip" style="color:var(--danger);background:color-mix(in srgb,var(--danger) 14%,transparent)">Full${s.avail < 0 ? ` (+${-s.avail})` : ""}</span>` : s.avail <= Math.ceil(s.cap * .1) ? `<b class="due-today">${s.avail} left</b>` : s.avail}</td>
     <td><div class="track"><div class="fill" style="width:${p}%;background:${col}"></div></div></td></tr>`; }).join("")}
-  <tr class="totrow"><td>Total</td><td>${tot("cap") || ""}</td><td>${tot("confirmed")}</td><td>${tot("process")}</td><td>${tot("pipeline")}</td><td>${tot("cap") ? tot("cap") - tot("confirmed") : ""}</td><td></td></tr>
+  <tr class="totrow"><td>Total</td><td>${tot("cap") || ""}</td><td>${tot("target") || ""}</td><td>${tot("confirmed")}</td><td>${tot("process")}</td><td>${tot("pipeline")}</td><td>${tot("cap") ? tot("cap") - tot("confirmed") : ""}</td><td></td></tr>
   </tbody></table>`;
 }
 
@@ -1135,7 +1219,6 @@ function applyTheme(t){
   if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme");
   try { if (t === "auto") localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, t); } catch(e){}
   const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0b1120" : "#1d4ed8");
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0a0f1c" : "#2557e8");
   document.querySelectorAll(".seg [data-act='theme']").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === t)));
 }
@@ -1244,7 +1327,7 @@ function renderSettings(){
       ${inp("alertEmail", "Email alert for new online enquiries", "admissions@school.com")}
       <label class="full">Form web address (after you publish enquiry.html)<input type="text" data-set="formUrl" value="${esc(s.formUrl)}" placeholder="https://yourname.github.io/school-enquiry-crm/enquiry.html"></label>
       <label>Source for this link / QR<select id="qr-src">${["QR code", ...list(s.sources)].map(x => `<option>${esc(x)}</option>`).join("")}</select></label>
-      <label>Campaign (optional)<input type="text" id="qr-c" placeholder="e.g. Nov Insta KG ad" list="dl-camp"><datalist id="dl-camp">${[...new Set(db.leads.map(l => l.campaign).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join("")}</datalist></label>
+      <label>Campaign (optional)<input type="text" id="qr-c" placeholder="e.g. Nov Insta KG ad" list="dl-camp"><datalist id="dl-camp">${campaignList().map(c => `<option value="${esc(c)}">`).join("")}</datalist></label>
     </div>
     <div class="qrbox"><div id="qr"></div><div style="flex:1;min-width:0"><div class="hint" id="qr-link" style="word-break:break-all"></div>
       <div class="acts" style="margin-top:8px"><button class="btn sm" data-act="qr-copy">Copy link</button><button class="btn sm" data-act="qr-dl">Download QR (PNG)</button><button class="btn sm" data-act="form-test">Open form</button></div></div></div>
@@ -1270,6 +1353,8 @@ function renderSettings(){
     <div class="form">
       ${ta("sources", "Lead sources")}${ta("classes", "Classes")}${ta("lostReasons", "Lost reasons")}${ta("docsList", "Admission documents checklist")}
       ${ta("jobKeywords", "Job-enquiry keywords", "Enquiries containing these words are flagged as possible job enquiries.")}
+      ${ta("campaigns", "Campaigns", "Name each ad, open day, poster or flyer (comma-separated), e.g. Open Day Jan, Insta KG ad Feb. They appear as choices on every enquiry and in Reports → Campaigns.")}
+      ${ta("marketingSources", "Marketing role sees these sources", "Users with the Marketing role see only enquiries whose source is in this list (view only).")}
     </div>
   </div>
   <div class="card"><h2>Data</h2>
@@ -1341,8 +1426,12 @@ function renderDrawer(){
     </div>`}
     ${isOverdue(l) ? `<div style="margin-bottom:12px">${overdueBanner(l, false)}</div>` : ""}
     ${nr >= 3 && isOpen(l) ? `<div class="warnbox" style="margin-bottom:12px">${nr} unanswered attempts in a row. Consider marking as <b>Not Reachable</b>.</div>` : ""}
+    ${possibleDups(l).map(({ x, why }) => `<div class="warnbox" style="margin-bottom:12px">Possible duplicate – ${esc(why)}: <b>${displayName(x)}</b> · ${esc(fmtPhone(x.phone) || x.phoneRaw)} · ${esc(x.stage)} · enquired ${fmtDate(x.date)}
+      <div class="acts" style="margin-top:6px"><button class="btn sm" data-act="open" data-id="${x.id}">Open it</button>${can("delete") ? `<button class="btn sm primary" data-act="merge" data-id="${l.id}" data-other="${x.id}">Merge into this one</button>` : ""}${can("edit") ? `<button class="btn sm" data-act="not-dup" data-id="${l.id}" data-other="${x.id}">Not the same family</button>` : ""}</div>
+      ${can("delete") ? "" : `<div class="hint">Ask a Manager or the Admin to merge them.</div>`}</div>`).join("")}
     <dl class="kv">
       <dt>Children</dt><dd>${l.children.length ? l.children.map(c => `${esc(c.name || "—")}${c.cls ? ` <span class="tag">${esc(c.cls)}</span>` : ""}`).join("<br>") : "—"}${l.academicYear ? `<div class="hint">Academic year ${esc(l.academicYear)}</div>` : ""}</dd>
+      ${l.type === "Admission" ? `<dt>Sibling at school</dt><dd>${l.sibling === "Yes" ? `<span class="tag sib">Yes</span>${l.siblingInfo ? ` ${esc(l.siblingInfo)}` : ""}` : l.sibling === "No" ? "No" : `<span class="muted">Not asked</span>`}</dd>` : ""}
       <dt>Location</dt><dd>${esc(l.location) || "—"}</dd>
       <dt>Transport</dt><dd><select data-field="transport" ${sm}>${["", "Yes", "No"].map(v => `<option value="${v}" ${l.transport === v ? "selected" : ""}>${v || "Not asked"}</option>`).join("")}</select></dd>
       ${l.email ? `<dt>Email</dt><dd><a href="mailto:${esc(l.email)}">${esc(l.email)}</a></dd>` : ""}
@@ -1400,9 +1489,11 @@ function leadForm(id, pre){
       <button type="button" class="btn sm" data-act="add-kid" style="margin-top:6px">+ Add child</button><datalist id="dl-classes">${list(s.classes).map(c => `<option value="${esc(c)}">`).join("")}</datalist></div>
     <label>Academic year<input type="text" name="academicYear" value="${esc(v.academicYear)}"></label>
     <label>Location / area<input type="text" name="location" value="${esc(v.location)}"></label>
+    <label class="adm-only">Sibling already at our school?<select name="sibling">${[["", "Not asked"], ["Yes", "Yes"], ["No", "No"]].map(([a, b]) => `<option value="${a}" ${(v.sibling || "") === a ? "selected" : ""}>${b}</option>`).join("")}</select></label>
+    <label class="adm-only">Sibling's name &amp; class<input type="text" name="siblingInfo" value="${esc(v.siblingInfo)}" placeholder="e.g. Aisha, G3"></label>
     <label>Transport needed?<select name="transport">${[["", "Not asked"], ["Yes", "Yes"], ["No", "No"]].map(([a, b]) => `<option value="${a}" ${v.transport === a ? "selected" : ""}>${b}</option>`).join("")}</select></label>
     <label>Source<select name="source"><option value=""></option>${opts(sources, v.source)}</select></label>
-    <label>Campaign<input type="text" name="campaign" value="${esc(v.campaign)}" list="dl-camp2" placeholder="optional"><datalist id="dl-camp2">${[...new Set(db.leads.map(x => x.campaign).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join("")}</datalist></label>
+    <label>Campaign<input type="text" name="campaign" value="${esc(v.campaign)}" list="dl-camp2" placeholder="optional"><datalist id="dl-camp2">${campaignList().map(c => `<option value="${esc(c)}">`).join("")}</datalist></label>
     <label>Enquiry type<select name="type">${opts(["Admission", "Job", "Other"], v.type)}</select></label>
     <label>Assigned to<select name="assignedTo" ${can("assign") ? "" : "disabled"}>${staffL.map(x => `<option value="${esc(x)}" ${x === (v.assignedTo || "") ? "selected" : ""}>${esc(x) || "Unassigned"}</option>`).join("")}</select></label>
     <label>Stage<select name="stage">${opts(STAGE_NAMES, v.stage)}</select></label>
@@ -1422,13 +1513,17 @@ function leadForm(id, pre){
   const f = $("#leadform");
   const checkDup = () => {
     const p = normPhone(f.phone.value); const d = p && db.leads.find(x => x.phone === p && x.id !== id);
-    $("#dupwarn").innerHTML = d ? `<div class="warnbox">This number already exists: <b>${displayName(d)}</b> (${esc(d.stage)}, enquired ${fmtDate(d.date)}). <a href="#" data-act="open-dup" data-id="${d.id}">Open existing</a>${!id ? ` · or save to add as a repeat enquiry on that record.` : ""}</div>` : "";
+    if (d) { $("#dupwarn").innerHTML = `<div class="warnbox">This number already exists: <b>${displayName(d)}</b> (${esc(d.stage)}, enquired ${fmtDate(d.date)}). <a href="#" data-act="open-dup" data-id="${d.id}">Open existing</a>${!id ? ` · or save to add as a repeat enquiry on that record.` : ""}</div>`; return; }
+    // the same family under another number: child's name, email, or parent name + class
+    const me = { name: f.name.value, email: f.email.value.trim(), children: [...f.querySelectorAll(".kid")].map(r => ({ name: r.querySelector(".kid-n").value, cls: normCls(r.querySelector(".kid-c").value) })) };
+    const s2 = db.leads.find(x => x.id !== id && !(l && (l.notDup || []).includes(x.id)) && dupReason(me, x));
+    $("#dupwarn").innerHTML = s2 ? `<div class="warnbox">Possibly the same family (${esc(dupReason(me, s2))}) under another number: <b>${displayName(s2)}</b> · ${esc(fmtPhone(s2.phone))} · ${esc(s2.stage)}. <a href="#" data-act="open-dup" data-id="${s2.id}">Open it</a>${!id ? " · if it is, add this number to that record's notes instead." : ""}</div>` : "";
   };
   const checkJob = () => {
     const isJ = f.type.value === "Admission" && isJobText([f.notes.value, f.name.value].join(" "));
     $("#jobwarn").innerHTML = isJ ? `<div class="warnbox">This looks like a <b>job enquiry</b>. <a href="#" data-act="mark-job">Mark as job enquiry</a></div>` : "";
   };
-  f.phone.addEventListener("input", checkDup); f.notes.addEventListener("input", checkJob); f.name.addEventListener("input", checkJob); f.type.addEventListener("change", checkJob);
+  f.phone.addEventListener("input", checkDup); f.name.addEventListener("change", checkDup); f.email.addEventListener("change", checkDup); $("#kids").addEventListener("change", checkDup); f.notes.addEventListener("input", checkJob); f.name.addEventListener("input", checkJob); f.type.addEventListener("change", checkJob);
   checkDup(); checkJob();
   const checkPast = wirePastCheck(f.nextFollowUp, $("#fuwarn"));
   // job / other enquiries need no follow-up date or visit
@@ -1457,6 +1552,7 @@ function leadForm(id, pre){
     let created = null;
     const data = { date: fd.date || t, name: fd.name.trim(), email: fd.email.trim(), phone, phoneRaw: fd.phone.trim(), children, academicYear: fd.academicYear.trim(),
       location: fd.location.trim(), transport: fd.transport, source: fd.source, campaign: fd.campaign.trim(), type: fd.type,
+      sibling: fd.type === "Admission" ? fd.sibling : "", siblingInfo: fd.type === "Admission" && fd.sibling === "Yes" ? fd.siblingInfo.trim() : "",
       assignedTo: can("assign") ? fd.assignedTo : (l ? l.assignedTo : meName()),
       nextFollowUp: followed ? fd.nextFollowUp : "", visitDate: fd.type === "Admission" ? fd.visitDate : "", visitTime: fd.type === "Admission" ? fd.visitTime : "", notes: fd.notes.trim() };
     if (l) {
@@ -1713,6 +1809,14 @@ document.addEventListener("click", async e => {
     case "edit": leadForm(id); break;
     case "open": openDrawer(id); break;
     case "open-dup": closeDialog(); openDrawer(id); break;
+    case "merge": {
+      const other = db.leads.find(x => x.id === el.dataset.other); if (!other || !can("delete")) break;
+      if (!confirm(`Merge ${plainName(other)} (${fmtPhone(other.phone)}) into ${plainName(lead)}?\n\nIts children, history, notes and documents move here and the duplicate record is deleted. This cannot be undone.`)) break;
+      mergeLeads(lead, other); render(); openDrawer(lead.id); toast("Merged"); break; }
+    case "not-dup": {
+      const other = db.leads.find(x => x.id === el.dataset.other); if (!other) break;
+      lead.notDup = [...(lead.notDup || []), other.id]; logAct("Marked as different family", lead, plainName(other));
+      touch(lead); save(); renderDrawer(); break; }
     case "close-drawer": closeDrawer(); break;
     case "close-dlg": closeDialog(); break;
     case "log": logForm(id); break;
@@ -1720,6 +1824,7 @@ document.addEventListener("click", async e => {
     case "wa": waForm(id, el.dataset.tpl); break;
     case "wa-send": {
       const msg = $("#wa-m").value, tplName = $("#wa-t").value;
+      if (tplName === "Visit reminder" && lead.visitDate) { lead.visitReminded = lead.visitDate; touch(lead); save(); }
       window.open(waLink(lead.phone, msg), "_blank", "noopener");
       closeDialog();
       if (tplName === "Job reply" && lead.type !== "Admission") {
@@ -1757,6 +1862,7 @@ document.addEventListener("click", async e => {
       const msg = fillTpl(bulk.text, l);
       window.open(waLink(l.phone, msg), "_blank", "noopener");
       l.history.push({ id: uid(), at: new Date().toISOString(), date: todayISO(), kind: "followup", channel: "WhatsApp", outcome: "Message sent", note: `Bulk message (${bulk.tplName})`, by: meName() }); logAct("WhatsApp sent", l, `Bulk: ${bulk.tplName}`);
+      if (bulk.tplName === "Visit reminder" && l.visitDate) l.visitReminded = l.visitDate;
       if (bulk.tplName === "Job reply" && l.type !== "Admission") changeStage(l, "Closed", { silent: true });
       else if (isOpen(l) && (!l.nextFollowUp || l.nextFollowUp <= todayISO())) l.nextFollowUp = addDays(todayISO(), 2);
       touch(l); save(); bulk.i++; bulk.sent++; renderBulk(); break; }
@@ -1769,7 +1875,6 @@ document.addEventListener("click", async e => {
       if (Notification.permission === "granted") { notifyDue(true); break; }
       Notification.requestPermission().then(p => { if (p === "granted") { notifyDue(true); toast("Reminders turned on"); } else toast("Notifications were blocked in the browser"); render(); });
       break;
-    case "print": window.print(); break;
     case "export-xlsx": exportXLSX(); logAct("Exported", null, `Excel, ${db.leads.length} enquiries`); save(); break;
     case "export-csv": exportCSV(); logAct("Exported", null, `CSV, ${db.leads.length} enquiries`); save(); break;
     case "backup": logAct("Backup downloaded", null, `${db.leads.length} enquiries`); save(); download(`enquiry-backup-${todayISO()}.json`, new Blob([JSON.stringify({ leads: db.leads, settings: db.settings }, null, 1)], { type: "application/json" })); break;
@@ -1820,25 +1925,30 @@ document.addEventListener("click", async e => {
 });
 document.addEventListener("input", e => {
   const el = e.target;
-  if (el.dataset.ui === "q" || el.dataset.ui === "actQ") { const k = el.dataset.ui; ui[k] = el.value; const pos = el.selectionStart; render(); const n = document.querySelector(`[data-ui="${k}"]`); if (n) { n.focus(); n.setSelectionRange(pos, pos); } return; }
+  if (el.dataset.ui === "q" || el.dataset.ui === "actQ") {
+    const k = el.dataset.ui; ui[k] = el.value;
+    clearTimeout(render.searchT);   // redraw once typing pauses, not on every key press
+    render.searchT = setTimeout(() => { const pos = document.activeElement === el ? el.selectionStart : null; render(); const n = document.querySelector(`[data-ui="${k}"]`); if (n && pos != null) { n.focus(); n.setSelectionRange(pos, pos); } }, 150);
+    return;
+  }
   if (el.dataset.set && el.type !== "checkbox") { db.settings[el.dataset.set] = el.type === "number" ? +el.value : el.value; settingsChanged(); if (el.dataset.set === "schoolName") $("#brand").innerHTML = `${esc(el.value)}<small>Admission enquiries</small>`; if (el.dataset.set === "formUrl") drawQR(); }
   if (el.dataset.tpl) { db.settings.tpl[el.dataset.tpl] = el.value; settingsChanged(); }
   if (el.dataset.rr === "email") rrUpdate(el);
   if (el.dataset.seat != null) { const v = parseInt(el.value, 10); if (v > 0) db.settings.seats[el.dataset.seat] = v; else delete db.settings.seats[el.dataset.seat]; settingsChanged(); }
+  if (el.dataset.target != null) { const v = parseInt(el.value, 10); db.settings.targets = db.settings.targets || {}; if (v > 0) db.settings.targets[el.dataset.target] = v; else delete db.settings.targets[el.dataset.target]; settingsChanged(); }
   if (el.hasAttribute("data-bulk-text")) { bulk.text = el.value; const l = db.leads.find(x => x.id === bulk.ids[bulk.i]); $("#bulk-prev").textContent = fillTpl(bulk.text, l); }
   if (el.id === "qr-c") drawQR();
 });
 document.addEventListener("change", e => {
   const el = e.target;
-  if (!can("edit") && (el.dataset.field || el.dataset.doc || el.dataset.bulk || el.dataset.prob != null || el.dataset.seat != null)) { toast("Your role is view-only"); render(); return; }
+  if (!can("edit") && (el.dataset.field || el.dataset.doc || el.dataset.bulk || el.dataset.prob != null || el.dataset.seat != null || el.dataset.target != null)) { toast("Your role is view-only"); render(); return; }
   if (typeof reportChange === "function" && reportChange(el)) return;
   if (el.dataset.rr) { rrUpdate(el); if (el.dataset.rr !== "email") render(); return; }
   if (el.dataset.ui && el.dataset.ui !== "q" && el.dataset.ui !== "actQ") { ui[el.dataset.ui] = el.value; render(); return; }
   if (el.dataset.set) { db.settings[el.dataset.set] = el.type === "checkbox" ? el.checked : el.type === "number" ? +el.value : el.value; settingsChanged(); if (["counsellors", "classes", "visitSlots"].includes(el.dataset.set)) renderBadges(); }
   if (el.dataset.vday != null) { const d = +el.dataset.vday; db.settings.visitDays = el.checked ? [...new Set([...db.settings.visitDays, d])].sort() : db.settings.visitDays.filter(x => x !== d); settingsChanged(); }
-  if (el.dataset.seat != null) render();
+  if (el.dataset.seat != null || el.dataset.target != null) render();
   if (el.id === "qr-src") drawQR();
-  if (el.id === "theme" || el.id === "theme2") { applyTheme(el.value); return; }
   if (el.id === "me" || el.id === "me2") { local.me = el.value; saveLocal(); render(); }
   if (el.hasAttribute("data-bulk-tpl")) { bulk.tplName = el.value; bulk.text = db.settings.tpl[el.value]; renderBulk(); }
   if (el.dataset.bulk) {

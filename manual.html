@@ -71,7 +71,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <nav class="toc" aria-label="Contents">
   <a href="#glance">At a glance</a><a href="#workflow">The admission workflow</a><a href="#start">Getting started</a><a href="#daily">Daily routine (counsellors)</a>
   <a href="#capture">Capturing a new enquiry</a><a href="#followup">Following up</a><a href="#visits">School visits</a><a href="#admission">From visit to admission</a>
-  <a href="#closing">Closing a lead</a><a href="#reception">Reception's tasks</a><a href="#partners">Partners (view only)</a><a href="#managers">Manager and Admin tasks</a>
+  <a href="#closing">Closing a lead</a><a href="#reception">Reception's tasks</a><a href="#partners">Partners and Marketing (view only)</a><a href="#managers">Manager and Admin tasks</a>
   <a href="#reports">Reports</a><a href="#emails">Report emails</a><a href="#stages">Stages reference</a><a href="#faq">Problems and questions</a>
 </nav>
 <main>
@@ -94,6 +94,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Counsellor</td><td>Own and unassigned enquiries</td><td>Add enquiries, follow up, book visits, WhatsApp, reports on their leads</td><td>Delete, export, reassign to others</td></tr>
 <tr><td>Reception</td><td>All enquiries</td><td>Add enquiries, book visits, assign to counsellors</td><td>Delete, export, reports</td></tr>
 <tr><td>Partner</td><td>All enquiries</td><td>View, search and filter enquiries, open details, view reports, change own password</td><td>Add, edit, delete, message, export</td></tr>
+<tr><td>Marketing</td><td>Social media enquiries only (sources set by the Admin)</td><td>View those enquiries and the reports, change own password</td><td>Add, edit, delete, message, export; other sources</td></tr>
 </table></div>
 <p>The menu (left on a computer, bottom bar on a phone) has <b>Dashboard</b>, <b>Follow-ups</b>, <b>All enquiries</b>, <b>Visit calendar</b>, <b>Seats</b>, <b>Reports</b>, <b>Activity log</b>, <b>Job enquiries</b>, <b>User manual</b> and <b>Settings</b>. On a phone the less-used pages are under <b>More</b>.</p>
 
@@ -175,9 +176,10 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 </table></div>
 <ul>
 <li><b>Phone / WhatsApp</b> is the only required field; type it any way (050…, 50…, +971…).</li>
-<li>If the number already exists, a yellow box says so: tap <span class="ui">Open existing</span> rather than creating a duplicate.</li>
+<li>If the number already exists, a yellow box says so: tap <span class="ui">Open existing</span> rather than creating a duplicate. It also warns when the <b>same family</b> may already be there under another number (same child, same email, or same parent name and class) – for example the mother enquired first and now the father calls.</li>
+<li><b>Sibling already at our school?</b> Ask every family. Choose <b>Yes</b> and type the sibling's name and class: these families get a <b>Sibling</b> tag and a higher lead score, because they join far more often. The online form asks parents too.</li>
 <li>Add <b>each child</b> with their class (<span class="ui">+ Add child</span> for siblings).</li>
-<li>Fill <b>Source</b>, and if known <b>Campaign</b>, <b>Area</b> and <b>Transport needed?</b> – the reports depend on them.</li>
+<li>Fill <b>Source</b>, and if known <b>Campaign</b> (pick from the list the Admin set up, e.g. <i>Open Day Jan</i>), <b>Area</b> and <b>Transport needed?</b> – the reports depend on them.</li>
 <li><b>Next follow-up</b> defaults to today: leave it so the family appears in today's list.</li>
 <li>A job seeker? The form warns you: tap <span class="ui">Mark as job enquiry</span>.</li>
 </ul>
@@ -216,7 +218,10 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <li>Pick date and time (full slots are marked).</li>
 <li>Keep <b>Send WhatsApp confirmation</b> ticked → <span class="ui">Book visit</span> → <span class="ui">Open WhatsApp</span>.</li>
 </ol>
-<p>The stage becomes <b>Visit Scheduled</b> and the next follow-up is the day before. <b>The day before:</b> <span class="ui">Visits tomorrow → Remind all</span>. <b>On the day:</b> <span class="ui">✓ Visited</span> or <span class="ui">No-show</span> (back to Interested, rebook today). <b>After:</b> send <i>Thank you after visit</i> and agree the next step.</p>
+<p>The stage becomes <b>Visit Scheduled</b> and the next follow-up is the day before. <b>The day before:</b> send the visit reminder. From noon the Dashboard shows how many families visiting tomorrow still need one – tap <span class="ui">Remind them now</span>, or use <span class="ui">Visit calendar → Visits tomorrow → Remind all not sent</span>. Families already reminded show <b>✓ Reminder sent</b>. At <b>5 PM</b> each counsellor also gets an email with a green <b>Send reminder</b> button for every family still waiting: it opens WhatsApp with the message ready – you press Send. <b>On the day:</b> <span class="ui">✓ Visited</span> or <span class="ui">No-show</span> (back to Interested, rebook today). <b>After:</b> send <i>Thank you after visit</i> and agree the next step.</p>
+
+<h3>Duplicate families</h3>
+<p>When a family seems to be in the tracker twice, its details panel shows <b>Possible duplicate</b> with the reason. Managers and the Admin tap <span class="ui">Merge into this one</span>: children, history, notes, documents and missing details move into the open record, the second phone number is kept in the notes, the further-along stage is kept, and the duplicate is deleted. If they are different families, tap <span class="ui">Not the same family</span> and the warning goes away.</p>
 
 <h2 id="admission">From visit to admission</h2>
 <p>Open the family and use the <b>Admission progress</b> box – most stage changes happen by themselves:</p>
@@ -250,7 +255,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <li>Job seekers: save as a job enquiry and send the <span class="ui">HR reply</span>.</li>
 </ol>
 
-<h2 id="partners">Partners (view only)</h2>
+<h2 id="partners">Partners and Marketing (view only)</h2>
 <p>Partners of the school can see everything but change nothing. Pages show a <b>View only</b> tag and the add, edit, delete, call and WhatsApp buttons are hidden.</p>
 <ul>
 <li><b>Find enquiries:</b> <span class="ui">All enquiries</span> → search by name, phone, area or notes, and filter by status, type, stage, source, counsellor or lead score.</li>
@@ -260,6 +265,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <li><b>Your password:</b> <span class="ui">Settings (My account) → Change password</span>.</li>
 </ul>
 <p>The school can also email partners a daily or weekly report with the sections they want (see <a href="#emails">Report emails</a>).</p>
+<p><b>Marketing team:</b> the <b>Marketing</b> role works the same way (view only) but sees <b>only enquiries from social media sources</b> – Instagram, Facebook, TikTok, Snapchat, YouTube, LinkedIn, X, lead ads and “Social Media”. Every page and report counts only those families, so the team can judge how their campaigns perform. The Admin can change the list in <span class="ui">Settings → Lists → Marketing role sees these sources</span>.</p>
 
 <h2 id="managers">Manager and Admin tasks</h2>
 <div class="tablewrap"><table>
@@ -276,6 +282,8 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <h3>Admin only</h3>
 <ul>
 <li><b>Users:</b> <span class="ui">Settings → Users &amp; access roles → + Add user</span> (name, user name, role, WhatsApp, email, temporary password). Set <b>Disabled</b> to remove access at once. Type a new password to reset one.</li>
+<li><b>Campaigns:</b> <span class="ui">Settings → Lists → Campaigns</span> – name each ad, open day or poster (e.g. <i>Open Day Jan, Insta KG ad Feb</i>). Staff pick them on each enquiry; QR codes and form links can carry them too. Record their cost in <span class="ui">Reports → Sources &amp; cost</span>.</li>
+<li><b>Admission targets:</b> <span class="ui">Seats</span> page → <b>Target</b> column: how many admissions you aim for in each class (blank = fill the seats). The Dashboard card <b>Admission target</b> shows admitted against target, how many more are needed, and each class.</li>
 <li><b>Settings:</b> school name, admission year, sources, classes, lost reasons, documents, visit slots, WhatsApp templates, fee per child, report emails.</li>
 <li><b>Data safety:</b> everything is in the Google Sheet. Download a backup monthly (<span class="ui">Settings → Download backup</span>). Never type in the Google Sheet directly.</li>
 </ul>
@@ -291,6 +299,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Pipeline speed</td><td>How long each step takes; stuck families</td></tr>
 <tr><td>Counsellors</td><td>Ranked scorecard of contacts and admissions</td></tr>
 <tr><td>Sources &amp; cost</td><td>Which advertising brings admissions, at what cost</td></tr>
+<tr><td>Campaigns</td><td>Each ad, open day or poster: when its enquiries came in, how many were contacted, booked and attended a visit, were admitted, conversion, spend and cost per admission</td></tr>
 <tr><td>Fees &amp; forecast</td><td>Fees collected; expected admissions and fees</td></tr>
 <tr><td>Classes &amp; seats</td><td>Demand per class; which classes will fill</td></tr>
 <tr><td>Lost families</td><td>Why and at which step families leave</td></tr>
@@ -298,7 +307,9 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Next-year pool</td><td>Who is waiting for next year</td></tr>
 <tr><td>Data quality</td><td>Which records are missing information</td></tr>
 <tr><td>Enquiry timing</td><td>Which days and hours enquiries arrive</td></tr>
+<tr><td>Enquiry register</td><td>One row per enquiry: date, family, phone, source, counsellor, stage, number of follow-ups, first and last contact, next follow-up, visit, fee and outcome. Choose <b>Table + full history</b> to see every call, message and note under each family.</td></tr>
 </table></div>
+<p>The Enquiry register has its own filters (type, stage, source, counsellor, order). Its PDF prints on <b>landscape</b> A4 so all columns fit.</p>
 <p><b>Excel</b> saves the open tab and <b>All reports to Excel</b> saves every tab (Admins and Managers). <b>PDF</b> makes a designed A4 document of the open tab; <b>All reports PDF</b> makes one document with a cover, a contents page and every report on its own page, with page numbers. In the print window choose <b>Save as PDF</b> as the printer.</p>
 
 <h2 id="emails">Report emails</h2>
@@ -350,7 +361,11 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>“Too many wrong passwords”</td><td>Wait 15 minutes or ask the Admin to reset it.</td></tr>
 <tr><td>I can't see a family</td><td>Counsellors see only their own and unassigned leads; ask a Manager to reassign it.</td></tr>
 <tr><td>“Not allowed for your role and undone”</td><td>Your role can't make that change. Ask a Manager or the Admin.</td></tr>
-<tr><td>Buttons are missing / “View only”</td><td>You have the Partner role: you can look but not change anything.</td></tr>
+<tr><td>Buttons are missing / “View only”</td><td>You have the Partner or Marketing role: you can look but not change anything.</td></tr>
+<tr><td>“Changed by someone else at the same time”</td><td>Two people saved the same family at once; the other change was kept. Open the family named in the message, check it and redo your change.</td></tr>
+<tr><td>Online form: “Too many enquiries right now”</td><td>Spam protection: the form takes up to 60 enquiries an hour (3 per phone number). Real families can try again later or call; the school also gets at most 20 alert emails a day.</td></tr>
+<tr><td>A counsellor's name was changed</td><td>All their enquiries move to the new name automatically.</td></tr>
+<tr><td>Very long notes are cut</td><td>Notes are kept up to 3,000 characters so every family fits in the Google Sheet. Put long documents in Drive and paste the link.</td></tr>
 <tr><td>WhatsApp opens but nothing is sent</td><td>Press <b>Send</b> in WhatsApp.</td></tr>
 <tr><td>A report email didn't arrive</td><td>Check spam; ask the Admin to tap <b>Send test</b> for your address.</td></tr>
 <tr><td>The page looks old after an update</td><td>Close and reopen the tracker.</td></tr>
