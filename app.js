@@ -24,14 +24,29 @@ const CHANNELS = ["Call","WhatsApp","Email","Walk-in","Visit","SMS"];
 const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
 /* access roles (enforced by the Google Sheet server; the app hides what a role can't use) */
+// default rules per role; the Admin can change them in Settings → Users & access roles → Role rules
+const PAGES = ["followups","visits","seats","jobs"];
 const ROLES = {
-  Admin:      ["edit","viewAll","delete","export","import","reports","activity","assign","bulk","settings","users"],
-  Manager:    ["edit","viewAll","delete","export","import","reports","activity","assign","bulk"],
-  Counsellor: ["edit","reports","bulk"],
-  Reception:  ["edit","viewAll","assign"],
-  Partner:    ["viewAll","reports"],
-  Marketing:  ["reports"]      // view only; the server sends only social-media enquiries
+  Admin:      ["edit","viewAll","delete","export","import","reports","activity","assign","bulk","settings","users", ...PAGES],
+  Manager:    ["edit","viewAll","delete","export","import","reports","activity","assign","bulk", ...PAGES],
+  Counsellor: ["edit","reports","bulk", ...PAGES],
+  Reception:  ["edit","viewAll","assign", ...PAGES],
+  Partner:    ["viewAll","reports", ...PAGES],
+  Marketing:  ["reports"]      // view only, no seats; the server sends only social-media enquiries
 };
+// what the Admin can switch on or off per role (settings and users always stay with the Admin)
+const PERMS = [
+  ["followups", "Follow-ups page", "page"], ["visits", "Visit calendar", "page"], ["seats", "Seats & admission targets", "page"], ["jobs", "Job enquiries page", "page"],
+  ["reports", "Reports", "page"], ["activity", "Activity log", "page"],
+  ["viewAll", "See every counsellor's enquiries (off = own and unassigned only)", "data"], ["edit", "Add and edit enquiries, call, WhatsApp, book visits", "data"],
+  ["assign", "Assign enquiries to counsellors", "data"], ["bulk", "WhatsApp many families at once", "data"], ["delete", "Delete and merge enquiries", "data"],
+  ["export", "Export to Excel (PDF of reports is always allowed)", "data"], ["import", "Import Excel", "data"]];
+function permsOf(r){
+  if (r === "Admin") return ROLES.Admin;
+  const rr = ((db.settings || {}).roleRules || {})[r];
+  return Array.isArray(rr) ? rr.filter(p => p !== "settings" && p !== "users") : (ROLES[r] || []);
+}
+const hasCustomRules = r => r !== "Admin" && Array.isArray(((db.settings || {}).roleRules || {})[r]);
 const ROLE_INFO = {
   Admin: "Everything, including users, settings, import and delete",
   Manager: "All enquiries, reports, activity log, assign, export and delete",
@@ -149,7 +164,7 @@ function settingsChanged(){
 
 /* ---------- users, roles, activity ---------- */
 const role = () => (syncOn() && local.session && local.session.user.role) || "Admin";
-const can = p => !syncOn() || (ROLES[role()] || []).includes(p);
+const can = p => !syncOn() || permsOf(role()).includes(p);
 const meName = () => (syncOn() && local.session ? local.session.user.name : local.me) || "";
 // whose work to focus on: counsellors always see their own; others can pick a person ("Showing")
 const focusName = () => syncOn() && role() === "Counsellor" ? meName() : (local.me || "");
@@ -750,7 +765,7 @@ function renderBadges(){
   if (me) me.innerHTML = `<option value="">${syncOn() ? "Everyone" : "Everyone"}</option>` + staffNames().map(n => `<option ${n === local.me ? "selected" : ""}>${esc(n)}</option>`).join("");
   renderSyncBadge();
 }
-const VIEW_PERM = { reports: "reports", activity: "activity" };
+const VIEW_PERM = { reports: "reports", activity: "activity", followups: "followups", calendar: "visits", seats: "seats", jobs: "jobs" };
 function render(){
   if (VIEW_PERM[ui.view] && !can(VIEW_PERM[ui.view])) ui.view = "dashboard";
   document.querySelectorAll(".nav button[data-view], .tabbar button[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === ui.view));
@@ -828,8 +843,8 @@ function renderDashboard(){
     </div>
     <div class="card"><h2>Lead source</h2>${bars(countBy(L, l => l.source || "Unknown"))}</div>
     <div class="card"><h2>Class demand (admission leads)</h2>${bars(countBy(adm, l => l.children.map(c => c.cls)))}</div>
-    <div class="card"><h2>Admission target${seatYear() !== "__all" ? ` · ${esc(seatYear())}` : ""}</h2>${targetCard()}</div>
-    <div class="card"><h2>Seats filled</h2>${seatMini()}</div>
+    ${can("seats") ? `<div class="card"><h2>Admission target${seatYear() !== "__all" ? ` · ${esc(seatYear())}` : ""}</h2>${targetCard()}</div>` : ""}
+    ${can("seats") ? `<div class="card"><h2>Seats filled</h2>${seatMini()}</div>` : ""}
   </div>`;
 }
 
@@ -1102,7 +1117,24 @@ function usersSection(){
     u.active ? `<span class="chip" style="color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)">Active</span>` : `<span class="chip" style="color:var(--muted);background:var(--surface2)">Disabled</span>`,
     `<button class="btn sm" data-act="user-edit" data-u="${esc(u.username)}">Edit</button>`]))}
     <div class="acts" style="margin-top:10px"><button class="btn primary" data-act="user-edit">+ Add user</button></div>
-    <details style="margin-top:12px"><summary class="hint">What each role can do</summary>${Object.entries(ROLE_INFO).map(([r, d]) => `<p class="hint" style="margin:6px 0"><b>${r}</b>: ${d}</p>`).join("")}</details>`;
+    <details style="margin-top:12px"><summary class="hint">What each role can do</summary>${Object.keys(ROLE_INFO).map(r => `<p class="hint" style="margin:6px 0"><b>${r}</b>: ${esc(roleText(r))}</p>`).join("")}</details>
+    ${roleRulesSection()}`;
+}
+// a role's description; once the Admin changes its rules, list what it can do
+function roleText(r){
+  if (!hasCustomRules(r)) return ROLE_INFO[r] || "";
+  const on = PERMS.filter(p => permsOf(r).includes(p[0])).map(p => p[1].replace(/ \(.*\)$/, ""));
+  return `Custom rules: ${on.join(", ") || "nothing"}${r === "Marketing" ? " – only social media enquiries" : ""}`;
+}
+function roleRulesSection(){
+  const roles = Object.keys(ROLES).filter(r => r !== "Admin");
+  const row = ([p, label, kind], i) => `${i === 0 || PERMS[i - 1][2] !== kind ? `<tr><td colspan="${roles.length + 1}" class="hint" style="font-weight:600;padding-top:10px">${kind === "page" ? "Pages they can open" : "What they can do"}</td></tr>` : ""}
+    <tr><td>${esc(label)}</td>${roles.map(r => `<td style="text-align:center"><input type="checkbox" data-role-rule="${r}" data-rule-perm="${p}" ${permsOf(r).includes(p) ? "checked" : ""} aria-label="${esc(r)}: ${esc(label)}"></td>`).join("")}</tr>`;
+  return `<h3 style="margin-top:20px">Role rules</h3>
+    <p class="hint">Tick what each role may open and do. Changes apply to everyone with that role the next time their tracker syncs (within a minute). The Admin always has everything, including Settings and Users.</p>
+    <div class="calwrap"><table class="rep rules"><thead><tr><th></th>${roles.map(r => `<th style="text-align:center">${r}${hasCustomRules(r) ? `<div><button class="btn sm" data-act="rule-reset" data-role="${r}" title="Back to the standard rules for ${r}">Reset</button></div>` : ""}</th>`).join("")}</tr></thead>
+    <tbody>${PERMS.map(row).join("")}</tbody></table></div>
+    <p class="hint">Marketing always sees only enquiries from the social media sources in Settings → Lists, whatever is ticked here. Hiding a page hides it from the menu and the reports; it is not a lock on the data itself.</p>`;
 }
 function userForm(username){
   const u = username && Array.isArray(usersCache) ? usersCache.find(x => x.username === username) : null;
@@ -1120,7 +1152,7 @@ function userForm(username){
   </div></div>
   <div class="dlg-f"><button type="button" class="btn" data-act="close-dlg">Cancel</button><button class="btn primary" type="submit">Save user</button></div></form>`);
   const f = $("#userform");
-  const info = () => { $("#roleinfo").textContent = ROLE_INFO[f.role.value]; }; f.role.addEventListener("change", info); info();
+  const info = () => { $("#roleinfo").textContent = roleText(f.role.value); }; f.role.addEventListener("change", info); info();
   f.addEventListener("submit", async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(f).entries());
@@ -1155,7 +1187,7 @@ function passwordForm(){
 /* ----- phone "More" sheet ----- */
 function moreSheet(){
   const jc = db.leads.filter(l => l.type !== "Admission" && isOpen(l)).length;
-  const items = [["seats", "Seats"], ["reports", "Reports", "reports"], ["activity", "Activity log", "activity"], ["jobs", `Job enquiries${jc ? ` <span class="badge soft">${jc}</span>` : ""}`], ["settings", can("settings") ? "Settings" : "My account & settings"]]
+  const items = [["seats", "Seats", "seats"], ["reports", "Reports", "reports"], ["activity", "Activity log", "activity"], ["jobs", `Job enquiries${jc ? ` <span class="badge soft">${jc}</span>` : ""}`, "jobs"], ["settings", can("settings") ? "Settings" : "My account & settings"]]
     .filter(i => !i[2] || can(i[2]));
   showDialog(`<div class="dlg-h"><b>More</b><button class="x" data-act="close-dlg">×</button></div>
   <div class="dlg-b"><div class="morelist">
@@ -1273,7 +1305,7 @@ function rrUpdate(el){
 function accountView(){
   return topbar("My account") + `<div class="grid two">
   <div class="card"><h2>${esc(meName())}</h2>
-    <p class="hint" style="margin-top:0">Role: <b>${esc(role())}</b> – ${esc(ROLE_INFO[role()] || "")}</p>
+    <p class="hint" style="margin-top:0">Role: <b>${esc(role())}</b> – ${esc(roleText(role()))}</p>
     <div class="acts"><button class="btn" data-act="change-pw">Change password</button><button class="btn danger" data-act="logout">Sign out</button></div>
     <p class="hint" style="margin-top:14px">Sync: <span style="display:inline-flex;gap:6px;align-items:center">${syncLabel()}</span></p>
     <button class="btn sm" data-act="sync-now">Sync now</button>
@@ -1809,6 +1841,9 @@ document.addEventListener("click", async e => {
     case "edit": leadForm(id); break;
     case "open": openDrawer(id); break;
     case "open-dup": closeDialog(); openDrawer(id); break;
+    case "rule-reset": if (!can("users")) break;
+      { const rr = Object.assign({}, db.settings.roleRules); delete rr[el.dataset.role]; db.settings.roleRules = rr; }
+      logAct("Role rules changed", null, `${el.dataset.role}: back to the standard rules`); settingsChanged(); render(); break;
     case "merge": {
       const other = db.leads.find(x => x.id === el.dataset.other); if (!other || !can("delete")) break;
       if (!confirm(`Merge ${plainName(other)} (${fmtPhone(other.phone)}) into ${plainName(lead)}?\n\nIts children, history, notes and documents move here and the duplicate record is deleted. This cannot be undone.`)) break;
@@ -1943,6 +1978,13 @@ document.addEventListener("change", e => {
   const el = e.target;
   if (!can("edit") && (el.dataset.field || el.dataset.doc || el.dataset.bulk || el.dataset.prob != null || el.dataset.seat != null || el.dataset.target != null)) { toast("Your role is view-only"); render(); return; }
   if (typeof reportChange === "function" && reportChange(el)) return;
+  if (el.dataset.roleRule && can("users")) {
+    const r = el.dataset.roleRule, p = el.dataset.rulePerm, cur = new Set(permsOf(r));
+    if (el.checked) cur.add(p); else cur.delete(p);
+    db.settings.roleRules = Object.assign({}, db.settings.roleRules, { [r]: PERMS.map(x => x[0]).filter(x => cur.has(x)) });
+    logAct("Role rules changed", null, `${r}: ${el.checked ? "can now" : "can no longer"} ${(PERMS.find(x => x[0] === p) || [, p])[1]}`);
+    settingsChanged(); render(); return;
+  }
   if (el.dataset.rr) { rrUpdate(el); if (el.dataset.rr !== "email") render(); return; }
   if (el.dataset.ui && el.dataset.ui !== "q" && el.dataset.ui !== "actQ") { ui[el.dataset.ui] = el.value; render(); return; }
   if (el.dataset.set) { db.settings[el.dataset.set] = el.type === "checkbox" ? el.checked : el.type === "number" ? +el.value : el.value; settingsChanged(); if (["counsellors", "classes", "visitSlots"].includes(el.dataset.set)) renderBadges(); }

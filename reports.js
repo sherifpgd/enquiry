@@ -12,6 +12,8 @@ const REPORT_TABS = [
   ["quality", "Data quality"], ["timing", "Enquiry timing"], ["register", "Enquiry register"]
 ];
 // chance (%) that a family at this stage will be admitted – editable on the Fees & forecast tab
+// seat figures only for roles allowed to see Seats
+const repTabs = () => REPORT_TABS.filter(t => t[0] !== "classes" || can("seats"));
 const DEFAULT_PROB = { "New": 5, "No Response": 3, "Contacted": 10, "Interested": 20, "Visit Scheduled": 30, "Visited": 40,
   "Application": 70, "Assessment": 80, "Documents": 90, "Fee Paid": 100, "Admitted": 100, "Next Year": 10 };
 
@@ -574,10 +576,10 @@ const REPORTS = {
 /* ---------- page ---------- */
 function renderReports(){
   drillReg.clear();
-  if (!REPORT_TABS.some(t => t[0] === ui.repTab)) ui.repTab = "overview";
+  if (!repTabs().some(t => t[0] === ui.repTab)) ui.repTab = "overview";
   const c = repCtx();
   const pr = [["week", "This week"], ["month", "This month"], ["lastmonth", "Last month"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["year", "This year"], ["all", "All time"], ["custom", "Custom…"]];
-  const tabName = REPORT_TABS.find(t => t[0] === ui.repTab)[1];
+  const tabName = repTabs().find(t => t[0] === ui.repTab)[1];
   let body;
   try { body = REPORTS[ui.repTab](c); } catch (e) { console.error(e); body = `<div class="warnbox">This report could not be built: ${esc(e.message)}</div>`; }
   return `<div class="top"><h1>Reports</h1>
@@ -585,7 +587,7 @@ function renderReports(){
     ${ui.rep === "custom" ? `<input type="date" data-ui="repFrom" value="${c.from}" style="width:auto" class="noprint"><input type="date" data-ui="repTo" value="${c.to}" style="width:auto" class="noprint">` : ""}
     ${can("export") ? `<button class="btn noprint" data-act="rep-export">Excel</button><button class="btn noprint desk-only" data-act="rep-export-all">All reports to Excel</button>` : ""}
     <button class="btn noprint" data-act="rep-pdf" title="Download this report as a designed PDF">PDF</button><button class="btn noprint" data-act="rep-pdf-all" title="All 14 reports in one PDF with a contents page">All reports PDF</button></div>
-  <div class="reptabs noprint" role="tablist">${REPORT_TABS.map(([k, l]) => `<button role="tab" aria-selected="${k === ui.repTab}" class="${k === ui.repTab ? "on" : ""}" data-act="rep-tab" data-tab="${k}">${l}</button>`).join("")}</div>
+  <div class="reptabs noprint" role="tablist">${repTabs().map(([k, l]) => `<button role="tab" aria-selected="${k === ui.repTab}" class="${k === ui.repTab ? "on" : ""}" data-act="rep-tab" data-tab="${k}">${l}</button>`).join("")}</div>
   <div class="printhead"><b>${esc(db.settings.schoolName)}</b> – ${esc(tabName)} report · ${rangeLabel(c)} · printed ${fmtDate(todayISO())}</div>
   <p class="hint noprint" style="margin:0 0 10px">${rangeLabel(c)}${c.hasPrev ? ` · compared with the ${c.prevLabel}` : ""} · click any underlined number to see the families behind it.</p>
   <div id="repbody">${body}</div>`;
@@ -614,15 +616,15 @@ function tablesToBook(wb, root, prefix, used){
 function exportReports(all){
   if (typeof XLSX === "undefined") { toast("Excel export needs an internet connection"); return; }
   const c = repCtx(), wb = XLSX.utils.book_new(), used = new Set(), tmp = document.createElement("div");
-  const tabs = all ? REPORT_TABS : REPORT_TABS.filter(t => t[0] === ui.repTab);
+  const tabs = all ? repTabs() : repTabs().filter(t => t[0] === ui.repTab);
   for (const [k, label] of tabs) {
     try { tmp.innerHTML = REPORTS[k](c); } catch (e) { continue; }
     tablesToBook(wb, tmp, all ? label.slice(0, 14) : "", used);
   }
   if (!wb.SheetNames.length) { toast("No tables in this report to export"); return; }
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["School", db.settings.schoolName], ["Report", all ? "All reports" : REPORT_TABS.find(t => t[0] === ui.repTab)[1]], ["Period", rangeLabel(c)], ["Exported", new Date().toLocaleString()], ["By", meName()]]), "About");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["School", db.settings.schoolName], ["Report", all ? "All reports" : repTabs().find(t => t[0] === ui.repTab)[1]], ["Period", rangeLabel(c)], ["Exported", new Date().toLocaleString()], ["By", meName()]]), "About");
   XLSX.writeFile(wb, `${all ? "all-reports" : ui.repTab + "-report"}-${todayISO()}.xlsx`);
-  logAct("Exported", null, `${all ? "All reports" : REPORT_TABS.find(t => t[0] === ui.repTab)[1] + " report"} (${rangeLabel(c)})`); save();
+  logAct("Exported", null, `${all ? "All reports" : repTabs().find(t => t[0] === ui.repTab)[1] + " report"} (${rangeLabel(c)})`); save();
   // drill links created while exporting must not replace the ones on screen
   render();
 }
@@ -716,7 +718,7 @@ function cleanForPdf(html){
 }
 function buildPdfDoc(all){
   const c = repCtx(), s = db.settings;
-  const tabs = all ? REPORT_TABS : REPORT_TABS.filter(t => t[0] === ui.repTab);
+  const tabs = all ? repTabs() : repTabs().filter(t => t[0] === ui.repTab);
   const title = all ? "Admissions report pack" : `${tabs[0][1]} report`;
   const period = rangeLabel(c), printed = new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   const foot = `"${String(s.schoolName || "").replace(/"/g, "")} · ${title} · ${period} · Confidential – contains parent data"`;
@@ -738,7 +740,7 @@ function buildPdfDoc(all){
 }
 function printPdf(all){
   const html = buildPdfDoc(all);
-  const label = all ? "All reports" : (REPORT_TABS.find(t => t[0] === ui.repTab) || [])[1] + " report";
+  const label = all ? "All reports" : (repTabs().find(t => t[0] === ui.repTab) || [])[1] + " report";
   logAct("Printed / saved PDF", null, `${label} (${rangeLabel(repCtx())})`); save();
   render();  // keep the on-screen drill-down links working
   if (isMobile()) {            // phones: open the document in a new tab, it prints itself

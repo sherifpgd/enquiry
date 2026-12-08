@@ -94,8 +94,9 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Counsellor</td><td>Own and unassigned enquiries</td><td>Add enquiries, follow up, book visits, WhatsApp, reports on their leads</td><td>Delete, export, reassign to others</td></tr>
 <tr><td>Reception</td><td>All enquiries</td><td>Add enquiries, book visits, assign to counsellors</td><td>Delete, export, reports</td></tr>
 <tr><td>Partner</td><td>All enquiries</td><td>View, search and filter enquiries, open details, view reports, change own password</td><td>Add, edit, delete, message, export</td></tr>
-<tr><td>Marketing</td><td>Social media enquiries only (sources set by the Admin)</td><td>View those enquiries and the reports, change own password</td><td>Add, edit, delete, message, export; other sources</td></tr>
+<tr><td>Marketing</td><td>Social media enquiries only (sources set by the Admin)</td><td>View those enquiries and the reports (no Seats, Follow-ups, Visit calendar or Job pages), change own password</td><td>Add, edit, delete, message, export; other sources</td></tr>
 </table></div>
+<p>These are the standard rules. The Admin can change what each role may open and do in <span class="ui">Settings → Users &amp; access roles → Role rules</span>; pages a role may not open are hidden from its menu.</p>
 <p>The menu (left on a computer, bottom bar on a phone) has <b>Dashboard</b>, <b>Follow-ups</b>, <b>All enquiries</b>, <b>Visit calendar</b>, <b>Seats</b>, <b>Reports</b>, <b>Activity log</b>, <b>Job enquiries</b>, <b>User manual</b> and <b>Settings</b>. On a phone the less-used pages are under <b>More</b>.</p>
 
 <h2 id="workflow">The admission workflow</h2>
@@ -265,7 +266,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <li><b>Your password:</b> <span class="ui">Settings (My account) → Change password</span>.</li>
 </ul>
 <p>The school can also email partners a daily or weekly report with the sections they want (see <a href="#emails">Report emails</a>).</p>
-<p><b>Marketing team:</b> the <b>Marketing</b> role works the same way (view only) but sees <b>only enquiries from social media sources</b> – Instagram, Facebook, TikTok, Snapchat, YouTube, LinkedIn, X, lead ads and “Social Media”. Every page and report counts only those families, so the team can judge how their campaigns perform. The Admin can change the list in <span class="ui">Settings → Lists → Marketing role sees these sources</span>.</p>
+<p><b>Marketing team:</b> the <b>Marketing</b> role works the same way (view only) but sees <b>only enquiries from social media sources</b> – Instagram, Facebook, TikTok, Snapchat, YouTube, LinkedIn, X, lead ads and “Social Media”. Every page and report counts only those families, so the team can judge how their campaigns perform. The Admin can change the list in <span class="ui">Settings → Lists → Marketing role sees these sources</span>. Marketing does not see seat availability, the Follow-ups page, the Visit calendar or Job enquiries; the Admin can change this in Role rules.</p>
 
 <h2 id="managers">Manager and Admin tasks</h2>
 <div class="tablewrap"><table>
@@ -281,6 +282,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <p><b>Bulk WhatsApp:</b> tick families in All enquiries → <span class="ui">WhatsApp them</span> → choose a template; WhatsApp opens one chat at a time – press Send, come back, continue.</p>
 <h3>Admin only</h3>
 <ul>
+<li><b>Role rules:</b> <span class="ui">Settings → Users &amp; access roles → Role rules</span> – a table of roles and permissions. Tick or untick what each role may open (Follow-ups, Visit calendar, Seats &amp; targets, Job enquiries, Reports, Activity log) and do (see everyone's enquiries, add and edit, assign, bulk WhatsApp, delete and merge, export, import). It applies to everyone with that role within a minute; <span class="ui">Reset</span> brings back the standard rules. Settings and Users always stay with the Admin. The Google Sheet also enforces the data rules (seeing everyone's enquiries, editing, assigning, deleting, the activity log), so those are refused even from an old browser tab.</li>
 <li><b>Users:</b> <span class="ui">Settings → Users &amp; access roles → + Add user</span> (name, user name, role, WhatsApp, email, temporary password). Set <b>Disabled</b> to remove access at once. Type a new password to reset one.</li>
 <li><b>Campaigns:</b> <span class="ui">Settings → Lists → Campaigns</span> – name each ad, open day or poster (e.g. <i>Open Day Jan, Insta KG ad Feb</i>). Staff pick them on each enquiry; QR codes and form links can carry them too. Record their cost in <span class="ui">Reports → Sources &amp; cost</span>.</li>
 <li><b>Admission targets:</b> <span class="ui">Seats</span> page → <b>Target</b> column: how many admissions you aim for in each class (blank = fill the seats). The Dashboard card <b>Admission target</b> shows admitted against target, how many more are needed, and each class.</li>
