@@ -436,16 +436,15 @@ const REPORTS = {
     const inYear = l => l.type === "Admission" && (!l.academicYear || l.academicYear === yr);
     const seat = classes.map(cls => {
       const cap = +db.settings.seats[cls] || 0;
-      const kids = st => db.leads.filter(l => inYear(l) && st(l)).reduce((n, l) => n + l.children.filter(k => k.cls === cls).length, 0);
-      const conf = kids(l => l.stage === "Admitted" || l.stage === "Fee Paid");
+      const here = atSchool(cls) + handLeft(cls), conf = db.leads.filter(l => inYear(l) && ["Admitted", "Fee Paid"].includes(l.stage)).reduce((n, l) => n + l.children.filter(k => k.cls === cls && !enrolled(l, k)).length, 0);
       const exp = db.leads.filter(l => inYear(l) && isActive(l) && l.stage !== "Fee Paid").reduce((n, l) => n + l.children.filter(k => k.cls === cls).length * probOf(l.stage), 0);
-      if (!cap && !conf && exp < 0.05) return null;
-      const proj = conf + exp, status = !cap ? "—" : conf >= cap ? "Full" : proj >= cap ? "Likely to fill" : proj >= cap * 0.75 ? "Filling up" : "Space available";
-      return [esc(cls), cap || "—", conf, exp.toFixed(1), proj.toFixed(1), cap ? Math.max(0, cap - proj).toFixed(1) : "—", status === "Full" ? `<b class="due-over">Full</b>` : status === "Likely to fill" ? `<b class="due-today">${status}</b>` : status];
+      if (!cap && !here && !conf && exp < 0.05) return null;
+      const proj = here + conf + exp, status = !cap ? "—" : here + conf >= cap ? "Full" : proj >= cap ? "Likely to fill" : proj >= cap * 0.75 ? "Filling up" : "Space available";
+      return [esc(cls), cap || "—", here, conf, exp.toFixed(1), proj.toFixed(1), cap ? Math.max(0, cap - proj).toFixed(1) : "—", status === "Full" ? `<b class="due-over">Full</b>` : status === "Likely to fill" ? `<b class="due-today">${status}</b>` : status];
     }).filter(Boolean);
     return card("Funnel by class", tbl(["Class", "Enquiries", "Contacted", "Visited", "Applied", "Admitted", "Conversion"], fr), "Families enquiring for several children are counted under each class.") +
-      card(`Seat forecast – ${esc(yr)}`, tbl(["Class", "Seats", "Confirmed", "Expected from pipeline", "Projected total", "Projected free", "Status"], seat),
-        "Confirmed = Fee Paid or Admitted. Expected uses the chances on the Fees & forecast tab. Set seats per class on the Seats page. This table always counts the whole school, whatever filters are on.");
+      card(`Seat forecast – ${esc(yr)}`, tbl(["Class", "Seats", "Students", "Confirmed", "Expected from pipeline", "Projected total", "Projected free", "Status"], seat),
+        "Students = at school now, including seats filled by hand. Confirmed = Fee Paid or Admitted, not a student yet. Expected uses the chances on the Fees & forecast tab. Set seats per class on the Seats page. This table always counts the whole school, whatever filters are on.");
   },
 
   lost(c){

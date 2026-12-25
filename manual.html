@@ -95,7 +95,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Manager</td><td>All enquiries</td><td>Assign, follow up, reports, activity log, export, delete</td><td>Manage users or settings</td></tr>
 <tr><td>Counsellor</td><td>Own and unassigned enquiries</td><td>Add enquiries, follow up, book visits, WhatsApp, reports on their leads</td><td>Delete, export, reassign to others</td></tr>
 <tr><td>Reception</td><td>All enquiries</td><td>Add enquiries, book visits, assign to counsellors</td><td>Delete, export, reports</td></tr>
-<tr><td>Accountant</td><td>Students, staff and money; no enquiries</td><td>Collect fees, record expenses, deposits, withdrawals and transfers, print receipts, export</td><td>Cancel a payment, change an opening balance</td></tr>
+<tr><td>Accountant</td><td>Students, staff and money; no enquiries</td><td>Collect fees, record expenses, deposits, withdrawals and transfers, print receipts, export</td><td>Correct, cancel or delete a saved payment, change an opening balance</td></tr>
 <tr><td>Partner</td><td>All enquiries</td><td>View, search and filter enquiries, open details, view reports, change own password</td><td>Add, edit, delete, message, export</td></tr>
 <tr><td>Marketing</td><td>Social media enquiries only (sources set by the Admin)</td><td>View those enquiries and the reports (no Seats, Follow-ups, Visit calendar or Job pages), change own password</td><td>Add, edit, delete, message, export; other sources</td></tr>
 </table></div>
@@ -239,7 +239,8 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Enter the <b>Fee paid</b> date and <b>amount</b></td><td>Fee Paid</td></tr>
 <tr><td>Tap stage <b>Admitted</b> when the seat is confirmed</td><td>Admitted (closed)</td></tr>
 </table></div>
-<p>Send <i>Documents pending</i> to list what is missing. <b>Always enter the fee amount.</b> The <b>Seats</b> page shows seats, confirmed children and seats left per class (orange at 90%, red when full).</p>
+<p>Send <i>Documents pending</i> to list what is missing. <b>Always enter the fee amount.</b> The <b>Seats</b> page shows seats, students, confirmed children and seats left per class (orange at 90%, red when full).</p>
+<p>When an enquiry moves to <b>Fee Paid</b> or <b>Admitted</b>, the tracker offers <span class="ui">Add … to Students</span>. The seat then moves from <b>Confirmed</b> to <b>Students</b>. If you choose <i>Later</i>, the button stays on the enquiry.</p>
 
 <h2 id="closing">Closing a lead</h2>
 <div class="tablewrap"><table>
@@ -291,6 +292,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <li><b>Your own roles:</b> <span class="ui">Copy to a new role</span> makes one, for example “Fee collector”. To change access for one person only, press <span class="ui">Own access</span> next to their name under <b>People</b>. <b>Compare roles</b> shows everything in one table.</li>
 <li><b>Users:</b> <span class="ui">Settings → Users &amp; access roles → + Add user</span> (name, user name, role, WhatsApp, email, temporary password). Set <b>Disabled</b> to remove access at once. Type a new password to reset one.</li>
 <li><b>Campaigns:</b> <span class="ui">Settings → Lists → Campaigns</span> – name each ad, open day or poster (e.g. <i>Open Day Jan, Insta KG ad Feb</i>). Staff pick them on each enquiry; QR codes and form links can carry them too. Record their cost in <span class="ui">Reports → Sources &amp; cost</span>.</li>
+<li><b>Filled by hand:</b> <span class="ui">Seats</span> page: type how many children are at school in a class but not on the Students page yet. The tracker shows the total and asks you to check it. When you add a student later, it asks if that child is already in this number.</li>
 <li><b>Admission targets:</b> <span class="ui">Seats</span> page → <b>Target</b> column: how many admissions you aim for in each class (blank = fill the seats). The Dashboard card <b>Admission target</b> shows admitted against target, how many more are needed, and each class.</li>
 <li><b>Settings:</b> school name, admission year, sources, classes, lost reasons, documents, visit slots, WhatsApp templates, fee per child, report emails.</li>
 <li><b>Data safety:</b> everything is in the Google Sheet. Download a backup monthly (<span class="ui">Settings → Data &amp; backup → Download backup</span>). Never type in the Google Sheet directly.</li>
@@ -305,21 +307,32 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <li><span class="ui">Settings → School</span>: check the <b>Current school year</b>.</li>
 <li><span class="ui">Money → Accounts</span>: add your accounts, such as Petty cash and Bank, each with the balance it has today.</li>
 <li><span class="ui">Settings → Receipts &amp; vouchers</span>: choose the layout and add the school's address, logo, signature and stamp. Under <b>Voucher numbers</b> choose whether numbers are automatic, typed by hand, or automatic with the option to type one.</li>
-<li><span class="ui">Money → Fee structure</span>: enter each class's fees and when each part is due.</li>
+<li><span class="ui">Money → Fee structure</span>: enter each class's fees and when each part is due. <span class="ui">+ Add monthly fees</span> makes one line per month (January, February, March…).</li>
 <li><span class="ui">Students → Import Excel</span>: download the template, fill in the students you already have and import it. Or add them one by one with <span class="ui">+ Add student</span>.</li>
 </ol>
 <h3>Every day</h3>
 <ul>
-<li><b>New student from an enquiry:</b> open the enquiry, <span class="ui">Admission → Enrol</span>. The details are copied for you.</li>
+<li><b>New student from an enquiry:</b> open the enquiry, press <span class="ui">Add … as a student</span>. The details are copied for you.</li>
+<li><b>Parents:</b> each student can have a father, a mother and more people (guardian), each with name, phone, WhatsApp number and email. Reminders go to the one marked <b>Main contact</b>.</li>
+<li><b>Fees of one student:</b> after adding a student, or with <span class="ui">Change</span> on the student, tick the fees from the fee structure and change a price if needed. Months before the student joined are not ticked.</li>
 <li><b>Fee paid:</b> <span class="ui">Collect fee</span>. Choose the student, amount and account. Under <b>Details</b> you can write what the money is for, line by line, and add a description; both are printed. The private note is not. The parent can sign on the screen. The <b>voucher number</b> is given automatically. To use the number from a paper receipt book, type it in that box; if it was already used, the tracker tells you.</li>
-<li><b>Receipt or voucher:</b> open the payment and press <span class="ui">Print, PDF or send</span>. Choose the layout, paper and one or two copies, then print, download the PDF or send it on WhatsApp. On a computer the PDF is downloaded and you attach it in the chat yourself.</li>
+<li><b>Receipt or voucher:</b> open the payment and press <span class="ui">Print, PDF or send</span>. Choose the layout, paper and one or two copies, then print, download the PDF, or send it by email or WhatsApp. On a computer the PDF is downloaded and you attach it in the chat yourself.</li>
 <li><b>Refund:</b> open the fee payment or the student and press <span class="ui">Refund</span>. Choose the reason and whether the student still owes the amount. You can't refund more than was paid.</li>
-<li><b>Bill or salary paid:</b> <span class="ui">Add expense</span>, or <span class="ui">Pay salary</span> on the staff member.</li>
+<li><b>Bill or salary paid:</b> <span class="ui">Add expense</span>, or <span class="ui">Pay salary</span> on the staff member. <span class="ui">+ Addition</span> (bonus, overtime) and <span class="ui">− Deduction</span> (absence, advance) change the amount to pay and are printed on the voucher.</li>
 <li><b>Cash taken to the bank, or cash drawn from it:</b> <span class="ui">Deposit</span> or <span class="ui">Withdraw</span> on the account. Moving money between your own accounts is not counted as income or an expense.</li>
-<li><b>Who still owes:</b> <span class="ui">Money → Fees owed</span>, with a WhatsApp reminder for each parent.</li>
+<li><b>Expense category and staff:</b> choose <span class="ui">+ New category…</span> to add a category while entering an expense. Under <b>For staff member</b> you can say whom the expense was for; it then also shows on that person.</li>
+<li><b>Who still owes:</b> <span class="ui">Money → Fees owed</span>. <span class="ui">Remind</span> writes to one family, <span class="ui">Remind all</span> to everyone in the list, by WhatsApp or email.</li>
+<li><b>Circulars:</b> <span class="ui">Students → Circulars → New circular</span>. Write the text or upload a PDF, picture or Word file (up to 4 MB), choose the classes and press <span class="ui">Send to parents</span>.</li>
+<li><b>Email or WhatsApp:</b> emails go to all families at once, from the school's Google account. A free Google account can send about 100 emails a day; the tracker tells you when the rest must wait. WhatsApp opens one chat after the other and you press send in each. WhatsApp can't attach a file by itself, so attach it in the chat or share it to your class groups.</li>
+<li><b>Texts:</b> <span class="ui">Settings → WhatsApp &amp; email messages</span>.</li>
 <li><b>Every payment in order:</b> <span class="ui">Money → Cash book</span>, with the balance after each one. It can be exported to Excel.</li>
 </ul>
-<p>A saved payment can't be changed. If it is wrong, the Admin opens it, chooses <span class="ui">Cancel payment</span> and writes why. It stays in the list, crossed out. The <b>Fee paid</b> box on an enquiry is only a note; record the money with <span class="ui">Collect fee</span>.</p>
+<p>If a saved payment is wrong, the Admin opens it and chooses:</p>
+<ul><li><span class="ui">Edit</span> to correct it. The voucher number stays, and the old and new values are in the Activity log.</li>
+<li><span class="ui">Cancel payment</span>: it stays in the list, crossed out, and no longer counts.</li>
+<li><span class="ui">Delete</span>: it leaves the list, also if it was cancelled before. The Admin can bring it back under <span class="ui">Settings → Data → Deleted records</span>. Its number is not used again.</li></ul>
+<p>Each needs a reason. To cancel or delete you also type the voucher number. A receipt with a refund can only be deleted after its refund.</p>
+<p> The <b>Fee paid</b> box on an enquiry is only a note; record the money with <span class="ui">Collect fee</span>.</p>
 
 <h2 id="reports">Reports</h2>
 <p>Pick a period, then a group (Summary, Follow-up &amp; visits, Marketing, Admissions, Data check) and a report inside it. On a phone, choose from the Report list. <b>Click any underlined number</b> to see the families behind it. ▲ green / ▼ red compares with the previous period.</p>
@@ -363,7 +376,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Sources</td><td>Enquiries, visits and admissions per source</td></tr>
 <tr><td>Counsellors</td><td>New leads, follow-ups, response speed, admissions, overdue</td></tr>
 <tr><td>Lost families</td><td>Lost reasons</td></tr>
-<tr><td>Seats by class</td><td>Seats, confirmed, expected, seats left</td></tr>
+<tr><td>Seats by class</td><td>Seats, students, confirmed, expected, seats left</td></tr>
 <tr><td>Fees &amp; forecast</td><td>Fees collected; expected admissions and fees</td></tr>
 <tr><td>Data quality</td><td>Records missing key information</td></tr>
 </table></div>

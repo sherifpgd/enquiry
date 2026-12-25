@@ -1,7 +1,7 @@
 // Offline support: keeps the app shell available without internet.
 // Enquiry data is never cached here (it lives in the browser storage / Google Sheet).
-const CACHE = "enquiry-tracker-v16";
-const SHELL = ["./", "index.html", "app.js", "reports.js", "paste.js", "access.js", "school.js", "vouchers.js", "enquiry.html", "manual.html", "icon-192.png", "icon-512.png", "manifest.json", "icon.svg", "scene.svg",
+const CACHE = "enquiry-tracker-v17";
+const SHELL = ["./", "index.html", "app.js", "reports.js", "paste.js", "access.js", "school.js", "vouchers.js", "messages.js", "enquiry.html", "manual.html", "icon-192.png", "icon-512.png", "manifest.json", "icon.svg", "scene.svg",
   "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js", "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"];

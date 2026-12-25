@@ -69,7 +69,7 @@ Use the school's Google account, e.g. admissions@yourschool.com, so the data bel
 | **Manager** | See all enquiries, assign, reports, activity log, export, delete. Cannot manage users or settings. |
 | **Counsellor** | Sees only enquiries **assigned to them** plus unassigned ones. Can add enquiries, follow up, book visits and send WhatsApp messages. Cannot delete, export or reassign to others. |
 | **Reception** | Captures enquiries, sees all enquiries (to spot repeats), books visits, assigns to counsellors. Cannot delete, export or see reports. Can add and edit students. |
-| **Accountant** | Students, staff and money: collects fees, records expenses, deposits, withdrawals and transfers, exports. Cannot cancel a payment or change an opening balance. Does not see enquiries. |
+| **Accountant** | Students, staff and money: collects fees, records expenses, deposits, withdrawals and transfers, exports. Cannot correct, cancel or delete a saved payment, or change an opening balance. Does not see enquiries. |
 
 These are the standard rules. **Settings → Users & access roles** has three tabs:
 
@@ -86,23 +86,23 @@ Passwords are stored only as salted hashes. Five wrong passwords lock that user 
 
 ### Students, staff and money
 
-The script keeps these in more sheets, which it makes by itself: **Students, Staff, Fee structure, Student fees, Accounts, Money, Voucher images** and **Deleted**. Please do not edit them by hand.
+The script keeps these in more sheets, which it makes by itself: **Students, Staff, Fee structure, Student fees, Accounts, Money, Voucher images, Circulars** and **Deleted**. Please do not edit them by hand.
 
 - Voucher numbers are given by the script, so two people never get the same one: fee receipts R-, refunds RF-, expenses PV-, other income RV-, transfers CV-. Under **Settings → Receipts & vouchers → Voucher numbers** you can change the beginning, continue from another number, or let people type the number from a paper receipt book. A number is never used twice. Which roles may type one is set under Users & access roles.
 - A **refund** needs a reason and can never be more than was paid.
 - The logo, signature and stamp for receipts are added under **Settings → Receipts & vouchers**.
-- A saved payment can't be edited or deleted. A wrong one is **cancelled** with a reason and stays visible. Only the Admin can cancel, unless you allow another role to.
+- A wrong payment can be **corrected**, **cancelled** (stays visible, crossed out) or **deleted** (kept in the **Deleted** sheet). Each needs a reason, and cancelling or deleting also needs the voucher number typed. Only the Admin can do this, unless you allow another role to. The number of a deleted payment is never used again.
 - **These pages need the current `Code.gs`.** After updating the tracker files, also paste the new `apps-script/Code.gs` and publish a new version (see "Manage deployments" below). Until then, school records stay on the device where they were typed.
 
 ### Activity log
 
-Every payment and every change is recorded in the **Activity** sheet: money in and out with voucher number, amount and account, cancelled payments with the reason, students, staff, fees and accounts, enquiries, follow-ups, settings, roles and users (each with the old and new value), sign-ins and failed attempts, exports and prints. Each entry has the person, time and details.
+Every payment and every change is recorded in the **Activity** sheet: money in and out with voucher number, amount and account, corrected, cancelled and deleted payments with the reason, students, staff, fees and accounts, enquiries, follow-ups, settings, roles and users (each with the old and new value), sign-ins and failed attempts, exports and prints. Each entry has the person, time and details.
 The Google script writes the money and school entries itself, so nobody can leave one out.
 Admins and Managers see it in the tracker under **Activity log**, with filters for dates, person and area. Payments and salaries are only shown to roles that may see them. Only the script writes to this sheet.
 
 ### Nothing gets lost
 
-- Deleted enquiries, students, staff and fee structures are kept in the **Deleted** sheet. The Admin brings them back under **Settings → Data & backup → Deleted records**. To remove a family's data for good, also delete its row in that sheet.
+- Deleted enquiries, students, staff, fee structures and payments are kept in the **Deleted** sheet. The Admin brings them back under **Settings → Data & backup → Deleted records**. To remove a family's data for good, also delete its row in that sheet.
 - When two people change the same record at the same time, both changes are kept.
 - Changes made without internet stay on the device and are sent later, also when the session ends and the person signs in again. Someone who signs out while changes are waiting is asked first, and gets them as a backup file.
 - **Settings → Data & backup → Bring back from a backup** adds what is missing. It never removes anything newer.

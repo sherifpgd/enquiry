@@ -17,7 +17,7 @@ const ACCESS = [
     ["leadAdd", "Add new enquiries", 2, LEAD_SCOPES], ["edit", "Edit enquiries, log follow-ups, call, WhatsApp, book visits", 2, LEAD_SCOPES], ["assign", "Assign enquiries to other people", 2, ["edit", "leadAdd"]],
     ["bulk", "WhatsApp many families at once", 3, ["edit"]], ["import", "Import enquiries from Excel", 3, ["leadAdd"]], ["export", "Export enquiries to Excel", 3, LEAD_SCOPES], ["delete", "Delete and merge enquiries", 3, LEAD_SCOPES]] },
   { key: "students", title: "Students", perms: [
-    ["students", "Students page", 1], ["stuContact", "See parents' phone, email and area", 1, ["students", "feesView"]],
+    ["students", "Students page", 1], ["stuContact", "See parents' phone, email and area", 1, ["students", "feesView"]], ["parentMsg", "Send fee reminders, receipts and circulars to parents", 2, ["stuContact"]],
     ["stuAdd", "Add and enrol students", 2, ["students"]], ["stuEdit", "Edit students, mark as left", 2, ["students"]],
     ["stuImport", "Import students from Excel", 3, ["stuAdd"]], ["stuExport", "Export students to Excel", 3, ["students"]], ["stuDelete", "Delete students who have no payments", 3, ["students"]]] },
   { key: "staff", title: "Teachers & staff", perms: [
@@ -27,7 +27,7 @@ const ACCESS = [
     ["feesView", "See students' fees, receipts and who owes", 1], ["expView", "See expenses", 1], ["accView", "See account balances and the cash book (shows every payment)", 1], ["useSign", "Print vouchers with the school's signature and stamp", 1, MONEY_VIEWS],
     ["feeAdd", "Collect fees and give receipts", 2, ["feesView"]], ["feeSet", "Set a student's fees and discounts", 2, ["feesView"]], ["expAdd", "Record expenses (salaries also need “See salaries”)", 2, ["expView"]],
     ["incomeAdd", "Record other income", 2, ["accView"]], ["transfer", "Deposit, withdraw and move money between accounts", 2, ["accView"]], ["payPast", "Record payments with an earlier date", 2, ["feeAdd", "refund", "expAdd", "incomeAdd", "transfer"]], ["numEdit", "Type a voucher number by hand", 2, ["feeAdd", "refund", "expAdd", "incomeAdd", "transfer"]],
-    ["refund", "Give fee refunds", 3, ["feesView"]], ["planEdit", "Change the fee structure of classes", 3, ["feesView"]], ["payVoid", "Cancel payments", 3, MONEY_VIEWS], ["accEdit", "Add accounts and change opening balances", 3, ["accView"]], ["moneyExport", "Export the cash book to Excel", 3, ["accView"]]] },
+    ["refund", "Give fee refunds", 3, ["feesView"]], ["planEdit", "Change the fee structure of classes", 3, ["feesView"]], ["payVoid", "Cancel payments", 3, MONEY_VIEWS], ["payEdit", "Correct payments after they are saved (only kinds the role may record)", 3, MONEY_VIEWS], ["payDelete", "Delete payments, also cancelled ones", 3, MONEY_VIEWS], ["accEdit", "Add accounts and change opening balances", 3, ["accView"]], ["moneyExport", "Export the cash book to Excel", 3, ["accView"]]] },
   { key: "reports", title: "Reports", perms: [
     ...REPORT_KEYS.map(k => ["rep_" + k, k, 1, k === "forecast" ? ["leadFee"] : LEAD_SCOPES]), ["repPdf", "Print reports or save them as PDF", 2, ALL_REPORTS], ["repExport", "Export reports to Excel", 3, ALL_REPORTS]] },
   { key: "activity", title: "Activity log", perms: [["activity", "See everyone's activity", 1], ["actExport", "Export the activity log", 3, ["activity"]]] }
@@ -38,10 +38,10 @@ const permLabel = k => k.startsWith("rep_") ? (REPORT_TABS.find(t => "rep_" + t[
 const LEAD_PAGES = ["leadFee", "followups", "visits", "seats", "jobs"], REPS_NO_SEATS = ALL_REPORTS.filter(k => k !== "rep_classes");
 const ROLES = {
   Admin:      ["settings", "users", ...ALL_PERMS.filter(k => k !== "leads" && k !== "social")],
-  Manager:    ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "bulk", "import", "export", "delete", "students", "stuContact", "stuAdd", "stuEdit", "stuImport", "stuExport", "stuDelete", "teachers", "staffAdd", "staffEdit", "staffDelete", ...ALL_REPORTS, "repPdf", "repExport", "activity", "actExport"],
+  Manager:    ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "bulk", "import", "export", "delete", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "stuExport", "stuDelete", "teachers", "staffAdd", "staffEdit", "staffDelete", ...ALL_REPORTS, "repPdf", "repExport", "activity", "actExport"],
   Counsellor: ["leads", ...LEAD_PAGES, "leadAdd", "edit", "bulk", ...ALL_REPORTS, "repPdf"],
-  Reception:  ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "students", "stuContact", "stuAdd", "stuEdit", "stuImport"],
-  Accountant: ["students", "stuContact", "stuExport", "teachers", "salary", "feesView", "expView", "accView", "useSign", "feeAdd", "feeSet", "expAdd", "incomeAdd", "transfer", "payPast", "numEdit", "refund", "planEdit", "moneyExport"],
+  Reception:  ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport"],
+  Accountant: ["students", "stuContact", "parentMsg", "stuExport", "teachers", "salary", "feesView", "expView", "accView", "useSign", "feeAdd", "feeSet", "expAdd", "incomeAdd", "transfer", "payPast", "numEdit", "refund", "planEdit", "moneyExport"],
   Partner:    ["viewAll", ...LEAD_PAGES, ...ALL_REPORTS, "repPdf"],
   Marketing:  ["social", "leadFee", ...REPS_NO_SEATS, "repPdf"]
 };
@@ -50,7 +50,7 @@ const ROLE_INFO = {
   Manager: "Runs admissions: all enquiries, students, staff and reports. Does not see money or salaries",
   Counsellor: "Own and unassigned enquiries: follow up, book visits, send messages",
   Reception: "Adds enquiries, books visits, assigns them and enrols students",
-  Accountant: "Students, staff and money. Cannot cancel a payment. Does not see enquiries",
+  Accountant: "Students, staff and money. Cannot change, cancel or delete a saved payment. Does not see enquiries",
   Partner: "Looks at all enquiries and reports. Changes nothing",
   Marketing: "Looks at social media enquiries and reports (sources are set in Settings → Lists). Changes nothing"
 };

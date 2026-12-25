@@ -41,13 +41,17 @@ function voucherData(t){
     from: kind === "transfer" ? from : "", to: kind === "transfer" ? to : "", method: t.method, ref: t.ref, account: kind === "transfer" ? "" : t.accountName || accName(t.accountId), refundOf: of ? `${of.receiptNo || ""} of ${fmtDate(of.date)}` : "", reason: t.reason,
     desc: t.desc, items: (t.items || []).filter(i => i.name || i.amount), balance: stu && recById(t.studentId) && !t.voided ? feeOf(t.studentId).balance : null };
 }
+function docHead(o){
+  const S = db.settings, logo = o.show.logo !== false && vImg("logo");
+  return `<div class="head">${logo ? `<img class="logo" src="${logo}" alt="">` : ""}<div class="sch"><h1>${esc(S.schoolName)}</h1>${[o.address, o.contact].filter(Boolean).map(x => `<div>${esc(x)}</div>`).join("")}${o.taxNo ? `<div>TRN ${esc(o.taxNo)}</div>` : ""}</div></div>`;
+}
 function voucherPage(d, o, copyLabel){
-  const S = db.settings, on = k => o.show[k] !== false, row = (a, b) => b ? `<tr><th>${a}</th><td>${b}</td></tr>` : "", roll = o.paper === "roll", out = d.kind === "expense" || d.kind === "refund";
-  const logo = on("logo") && vImg("logo"), sign = on("authSign") && vImg("sign"), stamp = on("stamp") && vImg("stamp");
+  const on = k => o.show[k] !== false, row = (a, b) => b ? `<tr><th>${a}</th><td>${b}</td></tr>` : "", roll = o.paper === "roll", out = d.kind === "expense" || d.kind === "refund";
+  const sign = on("authSign") && vImg("sign"), stamp = on("stamp") && vImg("stamp");
   const withAmounts = d.items.some(i => i.amount), what = { fee: "School fees", refund: "School fees returned", expense: d.category, income: d.category, transfer: "Money moved between accounts" }[d.kind];
   const lines = d.items.length ? d.items : [{ name: what || "Payment", amount: d.amount / 100 }];
   return `<div class="page ${o.layout} ${roll ? "roll" : ""}">
-    <div class="head">${logo ? `<img class="logo" src="${logo}" alt="">` : ""}<div class="sch"><h1>${esc(S.schoolName)}</h1>${[o.address, o.contact].filter(Boolean).map(x => `<div>${esc(x)}</div>`).join("")}${o.taxNo ? `<div>TRN ${esc(o.taxNo)}</div>` : ""}</div></div>
+    ${docHead(o)}
     <div class="title"><h2>${esc(o.titles[d.kind] || V_DEF.titles[d.kind])}</h2><div class="no">${d.no ? `<b>${esc(d.no)}</b>` : ""}<span>${fmtDate(d.date)}</span>${copyLabel ? `<i>${copyLabel}</i>` : ""}</div></div>
     ${d.voided ? `<div class="void">CANCELLED${d.voided.trim() ? ": " + esc(d.voided) : ""}</div>` : ""}
     <table class="info">${row("Student", esc(d.student))}${on("cls") ? row("Class", esc(d.cls)) : ""}${on("admissionNo") ? row("Admission no.", esc(d.admissionNo)) : ""}${on("parent") ? row("Parent", esc(d.parent)) : ""}${d.payer && d.payer !== d.parent ? row(d.kind === "refund" ? "Given to" : "Received from", esc(d.payer)) : ""}
@@ -62,9 +66,13 @@ function voucherPage(d, o, copyLabel){
     ${on("by") && d.by ? `<p class="by">Recorded by ${esc(d.by)}</p>` : ""}${o.footer ? `<p class="foot">${esc(o.footer).replace(/\n/g, "<br>")}</p>` : ""}</div>`;
 }
 function voucherHtml(d, o){
-  const [, w, h] = V_PAPERS[o.paper], two = o.copies === "2", stack = two && o.paper === "A4";
+  const two = o.copies === "2", stack = two && o.paper === "A4";
   const labels = two ? ["School copy", d.kind === "fee" || d.kind === "refund" ? "Parent copy" : "Other copy"] : [""];
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc([o.titles[d.kind], d.no, d.who].filter(Boolean).join(" "))}</title><style>
+  return docHtml([o.titles[d.kind], d.no, d.who].filter(Boolean).join(" "), stack ? `<div class="sheet">${labels.map(l => `<div class="half">${voucherPage(d, o, l)}</div>`).join("")}</div>` : labels.map(l => `<div class="sheet">${voucherPage(d, o, l)}</div>`).join(""), o);
+}
+function docHtml(title, body, o){
+  const [, w, h] = V_PAPERS[o.paper];
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
     @page{size:${h ? `${w}mm ${h}mm` : `${w}mm auto`};margin:0}*{box-sizing:border-box}
     html,body{margin:0;background:#fff;color:#17323a;font:${o.layout === "compact" ? 12 : 13.5}px/1.45 "Segoe UI",Roboto,"Noto Sans",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .sheet{width:${w}mm;${h ? `min-height:${h - 1}mm;` : ""}break-after:page;position:relative}.sheet:last-child{break-after:auto}
@@ -82,7 +90,7 @@ function voucherHtml(d, o){
     .modern .head{background:${o.color};color:#fff;margin:-11mm -12mm 0;padding:8mm 12mm}.half .modern .head{margin:-7mm -12mm 0;padding:5mm 12mm}.modern .sch div{color:#fff}.modern .logo{background:#fff;border-radius:8px;padding:4px}.modern .title{border-top:0}.modern .items tfoot td{background:#eef4f5;padding:8px 10px}.modern .items thead th{color:${o.color}}
     .compact .title{margin:6px 0 4px;padding:4px 0}.compact .info th,.compact .info td{padding:1px 0}.compact .items td{padding:3px 0}.compact .signs{margin-top:8px}.compact .sg{height:42px}.compact .sg img{max-height:42px}.compact .sg .stamp{max-height:56px}
     .page.roll{padding:4mm;font-size:12px}.roll .head{flex-direction:column;text-align:center;gap:4px}.roll.modern .head{margin:-4mm -4mm 0;padding:4mm}.roll .title{display:block}.roll .no{text-align:left}.roll .no span:first-child{margin-left:0}.roll .signs{display:block}.roll .signs>div{margin:8px 0 0}
-  </style></head><body>${stack ? `<div class="sheet">${labels.map(l => `<div class="half">${voucherPage(d, o, l)}</div>`).join("")}</div>` : labels.map(l => `<div class="sheet">${voucherPage(d, o, l)}</div>`).join("")}</body></html>`;
+  </style></head><body>${body}</body></html>`;
 }
 
 /* ---------- showing, printing, PDF ---------- */
@@ -109,8 +117,8 @@ function hiddenFrame(html, id, o){
   const f = document.createElement("iframe"); f.id = id; f.setAttribute("aria-hidden", "true"); f.tabIndex = -1; f.style.cssText = "position:fixed;left:-12000px;top:0;width:900px;height:1300px;border:0";
   return new Promise(ok => { f.addEventListener("load", () => setTimeout(() => { fitPaper(f.contentDocument, o); ok(f); }, 60), { once: true }); f.srcdoc = html; document.body.appendChild(f); });
 }
-async function printVoucher(d, o){
-  const html = voucherHtml(d, o);
+const printVoucher = (d, o) => printHtml(voucherHtml(d, o), o);
+async function printHtml(html, o){
   if (isMobile()) { const w = window.open("", "_blank"); if (!w) { toast("Allow pop-ups to print"); return false; } w.document.write(html); w.document.close(); setTimeout(() => { fitPaper(w.document, o); w.print(); }, 400); return true; }
   const f = await hiddenFrame(html, "pdf-frame", o), old = document.title; document.title = f.contentDocument.title;
   f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => { document.title = old; }, 1000); return true;
@@ -121,9 +129,10 @@ function loadPdfLibs(){
   if (!pdfLibs) pdfLibs = Promise.all(PDF_LIBS.map(src => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("no connection")); document.head.appendChild(s); }))).catch(e => { pdfLibs = null; throw e; });
   return pdfLibs;
 }
-async function voucherPdf(d, o){
+const voucherPdf = (d, o) => htmlPdf(voucherHtml(d, o), o, [o.titles[d.kind], d.no, d.who].filter(Boolean).join(" "));
+async function htmlPdf(html, o, title){
   await loadPdfLibs();
-  const f = await hiddenFrame(voucherHtml(d, o), "pdf-shot", o), [, w, h] = V_PAPERS[o.paper]; let pdf = null;
+  const f = await hiddenFrame(html, "pdf-shot", o), [, w, h] = V_PAPERS[o.paper]; let pdf = null;
   try {
     for (const el of f.contentDocument.querySelectorAll(".sheet")) {
       const c = await window.html2canvas(el, { scale: 2.5, backgroundColor: "#ffffff", logging: false }), hh = c.height / c.width * w, ph = Math.max(h || 0, hh), dir = w > ph ? "landscape" : "portrait";
@@ -131,19 +140,19 @@ async function voucherPdf(d, o){
       pdf.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, w, hh);
     }
   } finally { f.remove(); }
-  pdf.setProperties({ title: `${o.titles[d.kind]} ${d.no}` });
-  return new File([pdf.output("blob")], `${[o.titles[d.kind], d.no, d.who].filter(Boolean).join(" ").replace(/[\\/:*?"<>|]+/g, "").trim().replace(/\s+/g, "-")}.pdf`, { type: "application/pdf" });
+  pdf.setProperties({ title });
+  return new File([pdf.output("blob")], `${title.replace(/[\\/:*?"<>|]+/g, "").trim().replace(/\s+/g, "-")}.pdf`, { type: "application/pdf" });
 }
 /* ----- the voucher window: choose the look, then print, download or send ----- */
 let vNow = null;     // { id, o }
 function openVoucher(id){
   const t = recById(id); if (!t) return;
   vNow = { id, o: Object.assign(vSet(), ui.vPick || {}) };
-  const s = t.studentId && recById(t.studentId), phone = s ? s.phone : t.staffId ? (recById(t.staffId) || {}).phone : "";
+  const s = t.studentId && recById(t.studentId), phone = s ? waOf(s) : t.staffId ? (recById(t.staffId) || {}).phone : "";
   const pk = (k, l, ch) => `<label>${l}<select data-vpick="${k}">${ch.map(([v, x]) => `<option value="${v}" ${vNow.o[k] === v ? "selected" : ""}>${x}</option>`).join("")}</select></label>`;
   showDialog(`<div class="dlg-h"><b>${esc(vNow.o.titles[V_KIND(t)])} ${esc(t.receiptNo || "")}</b><button class="x" data-act="close-dlg" aria-label="Close">×</button></div>
     <div class="dlg-b"><div class="form" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px">${pk("layout", "Layout", V_LAYOUTS)}${pk("paper", "Paper", Object.entries(V_PAPERS).map(([k, x]) => [k, x[0]]))}${pk("copies", "Copies", [["1", "One"], ["2", "Two"]])}</div><div class="vprev" id="vprev"></div></div>
-    <div class="dlg-f"><button class="btn" data-act="txn-open" data-id="${id}">Back</button>${phone && !t.voided ? `<button class="btn wa" data-act="v-send" data-id="${id}">Send on WhatsApp</button>` : ""}<button class="btn" data-act="v-pdf" data-id="${id}">Download PDF</button><button class="btn primary" data-act="v-print" data-id="${id}">Print</button></div>`);
+    <div class="dlg-f"><button class="btn" data-act="txn-open" data-id="${id}">Back</button>${phone && !t.voided ? `<button class="btn wa" data-act="v-send" data-id="${id}">Send on WhatsApp</button>` : ""}${!t.voided && syncOn() && can("parentMsg") && voucherMails(t).length ? `<button class="btn" data-act="v-mail" data-id="${id}">Send by email</button>` : ""}<button class="btn" data-act="v-pdf" data-id="${id}">Download PDF</button><button class="btn primary" data-act="v-print" data-id="${id}">Print</button></div>`);
   $("#dlg").classList.add("wide"); fitPreview($("#vprev"), voucherHtml(voucherData(t), vNow.o), vNow.o);
   loadPdfLibs().catch(() => {});           // ready before the button is pressed, so a phone still allows sharing
 }
@@ -153,10 +162,10 @@ async function voucherAct(act, id, el){
   const label = el.textContent; el.disabled = true; el.textContent = "Making the PDF…";
   try {
     const file = await voucherPdf(d, o), s = t.studentId && recById(t.studentId), st = t.staffId && recById(t.staffId);
-    const msg = s ? `Dear ${s.parent || "Parent"}, ${d.kind === "refund" ? `${db.settings.schoolName} has refunded ${plainC(d.amount)}` : `${db.settings.schoolName} received ${plainC(d.amount)}`} for ${s.name} (${s.cls}) on ${fmtDate(t.date)}. ${o.titles[d.kind]}: ${d.no}.${vSet().show.balance !== false ? ` Balance: ${plainC(feeOf(s.id).balance)}.` : ""} Thank you.` : `${o.titles[d.kind]} ${d.no}: ${plainC(d.amount)}, ${fmtDate(t.date)}. ${db.settings.schoolName}`;
+    const msg = pFill(pTpl("voucherWa"), voucherVars(t, d, o));
     if (act === "v-pdf") { download(file.name, file); toast("PDF downloaded"); }
     else if (isMobile() && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: file.name, text: msg });
-    else { download(file.name, file); waTo((s || st).phone, msg); toast("PDF downloaded. Attach it in the WhatsApp chat that opened."); }
+    else { download(file.name, file); waTo(s ? waOf(s) : st.phone, msg); toast("PDF downloaded. Attach it in the WhatsApp chat that opened."); }
     logAct(act === "v-pdf" ? "Voucher PDF downloaded" : "Voucher sent", null, `${d.no} ${d.who || ""}`.trim(), txnPerm_(t)); save();
   } catch (e) { if (e.name !== "AbortError") toast(e.message === "no connection" ? "Making a PDF needs the internet. You can still choose Print and “Save as PDF”." : "The PDF could not be made. Choose Print and “Save as PDF” instead."); }
   finally { el.disabled = false; el.textContent = label; }

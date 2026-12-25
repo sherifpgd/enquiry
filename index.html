@@ -106,6 +106,7 @@ table.leads tbody tr:hover{background:var(--surface2)}
 .rc{min-width:0}
 .rc table.rep{display:block;overflow-x:auto}
 table.rep td,table.seat td{font-size:13px}
+table.seat th,table.seat td{padding-left:8px;padding-right:8px}
 table.seat .totrow td{font-weight:700;background:var(--surface2)}
 .muted{color:var(--muted)}
 .hint{font-size:12.5px;color:var(--muted)}
@@ -414,6 +415,10 @@ body.noleads :is(.nav,.tabbar) :is([data-view="dashboard"],[data-view="leads"]),
 .billrow{display:flex;justify-content:space-between;gap:12px;padding:6px 0;font-size:14px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
 .billrow.void{text-decoration:line-through;color:var(--muted)}
 .kid.line{grid-template-columns:2fr 1fr 1.2fr auto}
+.kid.line.pick{grid-template-columns:auto 2fr 1fr 1.2fr auto}.kid.line.pick .ln-on{width:20px;height:20px}.kid.line.off input:not(.ln-on){opacity:.5}
+.contact input{accent-color:#0a6e78}
+.kid.adj{grid-template-columns:auto 2fr 1fr auto}
+.contact{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:6px 0 0;min-width:0}.contact .reghead{display:flex;align-items:center;gap:12px;margin-bottom:8px}.contact .reghead select{width:auto}.contact .reghead .x{margin-left:auto}
 .form .rowck{flex-direction:row;align-items:center;gap:8px;font-size:14px;color:var(--text);font-weight:500}
 .clsck{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px 16px}
 button.kpi{text-align:left;font:inherit;border:0;cursor:pointer}
@@ -565,6 +570,7 @@ body.locked .login{background:url(scene.svg) right bottom/min(640px,100%) auto n
   .dlg-f{padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
   .dlg-f .btn{flex:1;justify-content:center}
   .form{grid-template-columns:1fr}
+  .kid.line,.kid.line.pick{grid-template-columns:auto 1fr 1.3fr auto;padding-bottom:10px;border-bottom:1px solid var(--line)}.kid.line .ln-n{grid-column:1/4}.kid.line.pick .ln-n{grid-column:2/4}.kid.line .x{grid-row:1;grid-column:4}.kid.line .ln-a{grid-column:1/3}.kid.line.pick .ln-a{grid-column:2}.kid.line .ln-d{grid-column:3}
   .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
   .bars .row{grid-template-columns:90px 1fr auto}
   table.rep,table.seat{display:block;overflow-x:auto}
@@ -639,6 +645,7 @@ body.locked .login{background:url(scene.svg) right bottom/min(640px,100%) auto n
 <script src="paste.js"></script>
 <script src="school.js"></script>
 <script src="vouchers.js"></script>
+<script src="messages.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -49,7 +49,7 @@ const DEFAULT_SETTINGS = {
   marketingSources: "Social Media, Instagram, Facebook, TikTok, Snapchat, YouTube, LinkedIn, X / Twitter, Lead ad",
   jobKeywords: "job, jobs, vacancy, vacancies, teacher post, teaching post, cv, resume, career, careers, hiring, recruitment, salary, apply for teacher, staff requirement",
   visitDays: [1,2,3,4,5], visitSlots: "09:00, 10:00, 11:00, 12:00, 13:00", slotCapacity: 2,
-  seats: {}, targets: {},
+  seats: {}, targets: {}, filled: {},
   swapDates: true,
   blockPastFollowUp: true,
   currentYear: "", expenseCats: "Salaries, Rent, Electricity & water, Internet & phone, Transport & fuel, Books & supplies, Cleaning, Repairs, Marketing, Government fees, Bank charges, Other",
@@ -90,7 +90,7 @@ function load(){
   d.settings = mergeSettings(d.settings);
   d.leads = (d.leads || []).map(migrateLead);
   d.dirty = d.dirty || []; d.deletedQ = d.deletedQ || [];
-  d.recs = d.recs || []; d.recDirty = d.recDirty || []; d.recDel = d.recDel || [];
+  d.recs = d.recs || []; d.recDirty = d.recDirty || []; d.recDel = d.recDel || []; d.delWhy = d.delWhy || {};
   d.activity = d.activity || []; d.actQ = d.actQ || [];
   d.base = d.base || {}; d.restored = d.restored || []; d.bin = d.bin || [];
   return d;
@@ -101,6 +101,8 @@ function mergeSettings(s){
   out.tpl = Object.assign({}, DEFAULT_SETTINGS.tpl, s.tpl || {});
   out.seats = Object.assign({}, s.seats || {});
   out.targets = Object.assign({}, s.targets || {});
+  out.ptpl = Object.assign({}, s.ptpl || {});
+  out.filled = Object.assign({}, s.filled || {});
   out.spend = Array.isArray(s.spend) ? s.spend : [];
   out.reportRecipients = Array.isArray(s.reportRecipients) ? s.reportRecipients
     : list(s.reportEmails).map(email => ({ email, freq: "weekly", sections: ["all"] }));
@@ -197,8 +199,8 @@ function settingsChanged(){
   clearTimeout(settingsChanged.t); settingsChanged.t = setTimeout(() => { logSettings(); if (!syncOn()) { db.settingsDirty = !!local.syncUrl; setSnap = J(db.settings); } save(); }, 4000);      // once typing pauses
 }
 const SET_LABEL = { schoolName: "School name", country: "Country code", academicYear: "Admission year", currentYear: "Current school year", currency: "Currency", schoolWhatsApp: "School WhatsApp", hrEmail: "HR email", formUrl: "Form web address", alertEmail: "Alert email", counsellors: "Staff list", sources: "Lead sources", classes: "Classes",
-  lostReasons: "Lost reasons", docsList: "Documents checklist", campaigns: "Campaigns", marketingSources: "Marketing sources", jobKeywords: "Job keywords", visitDays: "Visit days", visitSlots: "Visit times", slotCapacity: "Families per slot", seats: "Seats", targets: "Targets", swapDates: "Fix swapped Excel dates", blockPastFollowUp: "Block past follow-up dates",
-  expenseCats: "Expense categories", incomeCats: "Income categories", avgFee: "Average fee", stuckDays: "Stuck after days", reportRecipients: "Report emails", spend: "Advertising spend", stageProb: "Chance per stage", tpl: "WhatsApp message", voucher: "Vouchers", numMode: "voucher numbers", prefix: "number starts with", start: "continue from number", show: "print", titles: "heading" };
+  lostReasons: "Lost reasons", docsList: "Documents checklist", campaigns: "Campaigns", marketingSources: "Marketing sources", jobKeywords: "Job keywords", visitDays: "Visit days", visitSlots: "Visit times", slotCapacity: "Families per slot", filled: "Filled seats typed by hand", seats: "Seats", targets: "Targets", swapDates: "Fix swapped Excel dates", blockPastFollowUp: "Block past follow-up dates",
+  ptpl: "Message to parents", expenseCats: "Expense categories", incomeCats: "Income categories", avgFee: "Average fee", stuckDays: "Stuck after days", reportRecipients: "Report emails", spend: "Advertising spend", stageProb: "Chance per stage", tpl: "WhatsApp message", voucher: "Vouchers", numMode: "voucher numbers", prefix: "number starts with", start: "continue from number", show: "print", titles: "heading" };
 const SET_LISTS = new Set(["sources", "classes", "lostReasons", "docsList", "campaigns", "marketingSources", "jobKeywords", "visitSlots", "expenseCats", "incomeCats"]);
 function settingsDiff(a, b){
   const out = [], one = (k, x, y, path) => {
@@ -362,7 +364,7 @@ function changeStage(l, to, opts = {}){
   if (CLOSED.has(to) || l.type !== "Admission") l.nextFollowUp = ""; else if (reopened && !l.nextFollowUp) l.nextFollowUp = addDays(todayISO(), 2);
   if (to === "Fee Paid" && !l.feePaidDate) l.feePaidDate = todayISO();
   touch(l);
-  if (!opts.silent) { save(); render(); }
+  if (!opts.silent) { save(); render(); offerStudent(l); }
 }
 
 /* =====================================================================
@@ -413,7 +415,7 @@ async function flush(force){
   syncState.busy = true; setSync("busy");
   let again = false;
   try {
-    const r = await api("save", { leads, deleted: del, recs, recsDeleted: recDel, activity: acts, base, restored, settings: withSettings ? db.settings : null, settingsUpdatedAt: setAt, settingsBase: db.settingsWas ? db.settingsWasAt || "" : "" });
+    const r = await api("save", { leads, deleted: del, recs, recsDeleted: recDel, recsDeletedWhy: Object.fromEntries(recDel.filter(id => db.delWhy[id]).map(id => [id, db.delWhy[id]])), activity: acts, base, restored, settings: withSettings ? db.settings : null, settingsUpdatedAt: setAt, settingsBase: db.settingsWas ? db.settingsWasAt || "" : "" });
     if (!local.session || local.session.token !== who) return;               // someone else signed in while this was on its way
     db.serverLogs = !!r.logs;
     const at = j => j === undefined ? undefined : JSON.parse(j).updatedAt, bad = new Set([...(r.denied || []), ...(r.stale || []), ...(r.gone || []), ...(r.recsDenied || []), ...(r.recsStale || []), ...(r.recsGone || [])]);
@@ -429,7 +431,7 @@ async function flush(force){
     };
     const oldBase = Object.assign({}, db.base);
     settle(db.leads, "dirty", ids); settle(db.recs, "recDirty", recIds);
-    db.deletedQ = db.deletedQ.filter(id => !del.includes(id)); db.recDel = db.recDel.filter(id => !recDel.includes(id));
+    db.deletedQ = db.deletedQ.filter(id => !del.includes(id)); db.recDel = db.recDel.filter(id => !recDel.includes(id)); recDel.forEach(id => { delete db.delWhy[id]; });
     db.restored = db.restored.filter(id => !restored.includes(id));
     const both = [...(r.conflicts || []).map(l => { const t = migrateLead(l); db.base[t.id] = oldBase[t.id]; return joinConflict(db.leads, "dirty", t) && t.id; }), ...(r.recConflicts || []).map(t => { db.base[t.id] = oldBase[t.id]; return joinConflict(db.recs, "recDirty", t) && t.id; })].filter(Boolean);
     if (both.length) { again = true; toast(`${nameList(both)}: also changed by someone else. Both changes were kept.`); }
@@ -501,7 +503,7 @@ async function pull(quiet){
     // leads this user can no longer see (e.g. reassigned to another counsellor) are removed from this device
     if (r.scoped) for (const id of [...map.keys()]) if (!remoteIds.has(id) && !dirty.has(id)) map.delete(id);
     db.leads = [...map.values()];
-    db.schoolReady = !!r.school;
+    db.schoolReady = !!r.school; db.seatInfo = r.seatInfo || null;
     if (r.school) {
       const mine = new Set(db.recDirty), goneQ = new Set(db.recDel), M = new Map(db.recs.map(x => [x.id, x])), got = new Set();
       for (const x of r.recs || []) { got.add(x.id); if (mine.has(x.id) && M.has(x.id)) continue; known.set(x.id, J(x)); const loc = M.get(x.id); if (loc) into(loc, x); else M.set(x.id, x); }
@@ -547,12 +549,12 @@ function renderSyncBadge(){
 function startSession(r, username){
   // a different person signing in on this device must not see the previous person's cached data
   const sameUser = db.cacheUser === r.user.username;
-  const empty = () => { db.leads = []; db.dirty = []; db.deletedQ = []; db.recs = []; db.recDirty = []; db.recDel = []; db.base = {}; db.restored = []; };
+  const empty = () => { db.leads = []; db.dirty = []; db.deletedQ = []; db.recs = []; db.recDirty = []; db.recDel = []; db.delWhy = {}; db.seatInfo = null; db.base = {}; db.restored = []; };
   if (!sameUser && db.cacheUser) {
     // the previous person's changes that were never sent wait here until they sign in again
     if (db.dirty.length + db.deletedQ.length + db.recDirty.length + db.recDel.length + db.actQ.length || db.settingsDirty) {
       const D = new Set([...db.dirty, ...db.recDirty]);
-      try { localStorage.setItem(`${KEY}.unsent.${db.cacheUser}`, J({ leads: db.leads.filter(l => D.has(l.id)), recs: db.recs.filter(x => D.has(x.id)), dirty: db.dirty, deletedQ: db.deletedQ, recDirty: db.recDirty, recDel: db.recDel, base: db.base, restored: db.restored, actQ: db.actQ,
+      try { localStorage.setItem(`${KEY}.unsent.${db.cacheUser}`, J({ leads: db.leads.filter(l => D.has(l.id)), recs: db.recs.filter(x => D.has(x.id)), dirty: db.dirty, deletedQ: db.deletedQ, recDirty: db.recDirty, recDel: db.recDel, delWhy: db.delWhy, base: db.base, restored: db.restored, actQ: db.actQ,
         set: db.settingsDirty ? { settings: db.settings, settingsUpdatedAt: db.settingsUpdatedAt, settingsWas: db.settingsWas, settingsWasAt: db.settingsWasAt, settingsLogged: db.settingsLogged } : null })); }
       catch(e){ if (!confirm(`The person who used this device before (${db.cacheUser}) has changes that were never sent, and there is no room to keep them. Continue and lose them?`)) { api("logout").catch(() => {}); throw new Error(`Ask ${db.cacheUser} to sign in once so their changes are sent.`); } }
     }
@@ -566,7 +568,7 @@ function startSession(r, username){
   try {      // work this person left unsent on this device
     const p = JSON.parse(localStorage.getItem(k) || "null");
     if (p) { for (const [a, q] of [["leads", "dirty"], ["recs", "recDirty"]]) { const have = new Set(db[a].map(x => x.id)); db[a].push(...p[a].filter(x => !have.has(x.id))); db[q] = [...new Set([...db[q], ...p[q]])]; }
-      for (const q of ["deletedQ", "recDel", "restored", "actQ"]) db[q].push(...(p[q] || [])); db.base = Object.assign({}, p.base, db.base);
+      for (const q of ["deletedQ", "recDel", "restored", "actQ"]) db[q].push(...(p[q] || [])); db.base = Object.assign({}, p.base, db.base); db.delWhy = Object.assign({}, p.delWhy, db.delWhy);
       if (p.set && !db.settingsDirty) Object.assign(db, p.set, { settingsDirty: true }); back = true; }
   } catch(e){}
   db.cacheUser = r.user.username;
@@ -596,7 +598,7 @@ async function logout(){
   }
   try { await api("logout"); } catch(e){}
   local.session = null; local.me = ""; saveLocal();
-  db.leads = []; db.dirty = []; db.deletedQ = []; db.activity = []; db.actQ = []; db.users = []; db.recs = []; db.recDirty = []; db.recDel = []; db.schoolReady = undefined; db.base = {}; db.restored = []; db.settingsDirty = false; db.settingsWas = ""; known.clear();
+  db.leads = []; db.dirty = []; db.deletedQ = []; db.activity = []; db.actQ = []; db.users = []; db.recs = []; db.recDirty = []; db.recDel = []; db.delWhy = {}; db.seatInfo = null; db.schoolReady = undefined; db.base = {}; db.restored = []; db.settingsDirty = false; db.settingsWas = ""; known.clear();
   save(); closeDrawer(); closeDialog();
   showLogin("login", "You have signed out. Enquiry data has been removed from this device.");
 }
@@ -1253,46 +1255,50 @@ function seatStats(){
   const inYear = l => l.type === "Admission" && (!l.academicYear || l.academicYear === yr || yr === "__all");
   return list(db.settings.classes).map(c => {
     const kids = st => db.leads.filter(l => inYear(l) && st(l)).reduce((n, l) => n + l.children.filter(k => k.cls === c).length, 0);
-    const confirmed = kids(l => l.stage === "Admitted" || l.stage === "Fee Paid");
+    // students are at school now, so they count in the current year; a child that became a student is no longer "confirmed"
+    const now = yr === db.settings.academicYear || yr === curYear() || yr === "__all", here = now ? atSchool(c) : 0, hand = now ? handLeft(c) : 0;
+    const paid = l => l.stage === "Admitted" || l.stage === "Fee Paid", admitted = kids(paid);
+    const confirmed = now ? db.leads.filter(l => inYear(l) && paid(l)).reduce((n, l) => n + l.children.filter(k => k.cls === c && !enrolled(l, k)).length, 0) : admitted, used = here + hand + confirmed;
     const process = kids(l => ["Application","Assessment","Documents"].includes(l.stage));
     const pipeline = kids(l => isOpen(l) && (RANK[l.stage] ?? 0) <= 4 && l.stage !== "Next Year");
     const cap = +db.settings.seats[c] || 0;
     const target = +(db.settings.targets || {})[c] || 0;
-    return { c, cap, target, confirmed, process, pipeline, avail: cap ? cap - confirmed : null };
+    return { c, cap, target, now, here, hand, confirmed, admitted, used, process, pipeline, avail: cap ? cap - used : null };
   });
 }
 function seatMini(){
   const S = seatStats().filter(s => s.cap);
   if (!S.length) return `<div class="muted">Set seats per class in the <a href="#" data-act="nav" data-view="seats">Seats</a> page.</div>`;
-  return bars(S.map(s => [s.c, s.confirmed]), k => { const s = S.find(x => x.c === k); return s.confirmed >= s.cap ? "var(--danger)" : s.confirmed / s.cap >= .9 ? "var(--warn)" : "var(--ok)"; }, k => ` / ${S.find(x => x.c === k).cap}`);
+  return bars(S.map(s => [s.c, s.used]), k => { const s = S.find(x => x.c === k); return s.used >= s.cap ? "var(--danger)" : s.used / s.cap >= .9 ? "var(--warn)" : "var(--ok)"; }, k => ` / ${S.find(x => x.c === k).cap}`);
 }
 // admissions against the target per class (a class without a target aims to fill its seats)
 function targetCard(){
-  const tgt = s => s.target || s.cap;
+  const tgt = s => s.target || Math.max(s.admitted, s.cap - s.used + s.admitted);      // no target: the free seats plus those already admitted
   const S = seatStats().filter(tgt);
   if (!S.length) return `<div class="muted">Set an admission target for each class on the <a href="#" data-act="nav" data-view="seats">Seats</a> page.</div>`;
   const sum = f => S.reduce((n, s) => n + f(s), 0);
-  const T = sum(tgt), C = sum(s => s.confirmed), P = sum(s => s.process), need = sum(s => Math.max(0, tgt(s) - s.confirmed));
+  const T = sum(tgt), C = sum(s => s.admitted), P = sum(s => s.process), need = sum(s => Math.max(0, tgt(s) - s.admitted));
   const p = Math.min(100, C / T * 100);
   return `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><b style="font-size:24px">${C}</b><span class="muted">of ${T} admitted · ${Math.round(C / T * 100)}%</span></div>
     <div class="track" style="margin:8px 0"><div class="fill" style="width:${p}%;background:${p >= 100 ? "var(--ok)" : "var(--s1)"}"></div></div>
     <p class="hint" style="margin:0 0 10px">${need ? `<b>${need} more</b> needed` : "Target reached"} · ${P} in process (application to documents)</p>
-    <div class="bars">${S.map(s => `<div class="row"><span class="lbl">${esc(s.c)}</span><div class="track"><div class="fill" style="width:${Math.min(100, s.confirmed / tgt(s) * 100)}%;background:${s.confirmed >= tgt(s) ? "var(--ok)" : "var(--s1)"}"></div></div><b>${s.confirmed} / ${tgt(s)}</b></div>`).join("")}</div>`;
+    <div class="bars">${S.map(s => `<div class="row"><span class="lbl">${esc(s.c)}</span><div class="track"><div class="fill" style="width:${Math.min(100, s.admitted / tgt(s) * 100)}%;background:${s.admitted >= tgt(s) ? "var(--ok)" : "var(--s1)"}"></div></div><b>${s.admitted} / ${tgt(s)}</b></div>`).join("")}</div>`;
 }
 function renderSeats(){
   const S = seatStats(), yr = seatYear();
   const years = [...new Set([db.settings.academicYear, ...db.leads.map(l => l.academicYear).filter(Boolean)])];
   const tot = k => S.reduce((n, s) => n + (s[k] || 0), 0);
   return topbar("Seat availability", `<select data-ui="seatYear" aria-label="School year" style="width:auto">${years.map(y => `<option ${y === yr ? "selected" : ""}>${esc(y)}</option>`).join("")}<option value="__all" ${yr === "__all" ? "selected" : ""}>All years</option></select>`) + `
-  <p class="hint">${can("settings") ? "" : "Only the Admin can change these numbers. "}Enter the number of seats for each class, and the <b>Target</b> = how many admissions you aim for (blank = fill the seats); the Dashboard shows progress. <b>Confirmed</b> = children at Fee Paid or Admitted. <b>In process</b> = Application, Assessment or Documents. <b>Pipeline</b> = open enquiries before application. Enquiries without an academic year are counted in every year.</p>
-  <table class="seat"><thead><tr><th>Class</th><th>Seats</th><th>Target</th><th>Confirmed</th><th>In process</th><th>Pipeline</th><th>Available</th><th style="width:30%">Filled</th></tr></thead><tbody>
-  ${S.map(s => { const p = s.cap ? Math.min(100, s.confirmed / s.cap * 100) : 0; const col = !s.cap ? "var(--border)" : p >= 100 ? "var(--danger)" : p >= 90 ? "var(--warn)" : "var(--ok)";
-    return `<tr><td><b>${esc(s.c)}</b></td><td><input type="number" min="0" data-seat="${esc(s.c)}" aria-label="Seats in ${esc(s.c)}" ${can("settings") ? "" : "disabled"} value="${s.cap || ""}" placeholder="—" style="width:80px"></td><td><input type="number" min="0" data-target="${esc(s.c)}" aria-label="Target for ${esc(s.c)}" ${can("settings") ? "" : "disabled"} value="${s.target || ""}" placeholder="—" style="width:80px" title="Admissions you aim for in ${esc(s.c)}"></td>
+  <p class="hint">${can("settings") ? "" : "Only the Admin can change these numbers. "}Enter the number of seats for each class, and the <b>Target</b> = how many admissions you aim for (blank = fill the seats); the Dashboard shows progress. <b>Students</b> = children at school now, counted from the Students page. <b>Filled by hand</b> = more children at school who are not on the Students page yet. <b>Confirmed</b> = children at Fee Paid or Admitted who are not students yet; once added as a student, the seat moves to Students. <b>In process</b> = Application, Assessment or Documents. <b>Pipeline</b> = open enquiries before application. Enquiries without an academic year are counted in every year.</p>
+  <div class="scrollx"><table class="seat"><thead><tr><th>Class</th><th>Seats</th><th>Target</th><th>Students</th><th>Filled by hand</th><th>Confirmed</th><th>In process</th><th>Pipeline</th><th>Available</th><th style="width:16%">Filled</th></tr></thead><tbody>
+  ${S.map(s => { const p = s.cap ? Math.min(100, s.used / s.cap * 100) : 0; const col = !s.cap ? "var(--border)" : p >= 100 ? "var(--danger)" : p >= 90 ? "var(--warn)" : "var(--ok)";
+    return `<tr><td><b>${esc(s.c)}</b></td><td><input type="number" min="0" data-seat="${esc(s.c)}" aria-label="Seats in ${esc(s.c)}" ${can("settings") ? "" : "disabled"} value="${s.cap || ""}" placeholder="—" style="width:64px"></td><td><input type="number" min="0" data-target="${esc(s.c)}" aria-label="Target for ${esc(s.c)}" ${can("settings") ? "" : "disabled"} value="${s.target || ""}" placeholder="—" style="width:64px" title="Admissions you aim for in ${esc(s.c)}"></td>
+    <td>${s.now ? s.here : `<span class="muted">—</span>`}</td><td>${s.now ? `<input type="number" min="0" data-filled="${esc(s.c)}" aria-label="Seats filled by hand in ${esc(s.c)}" ${can("settings") ? "" : "disabled"} value="${s.hand || ""}" placeholder="—" style="width:64px">` : `<span class="muted">—</span>`}</td>
     <td>${s.confirmed}</td><td>${s.process}</td><td>${s.pipeline}</td>
     <td>${s.avail == null ? `<span class="muted">—</span>` : s.avail <= 0 ? `<span class="chip" style="color:var(--danger);background:color-mix(in srgb,var(--danger) 14%,transparent)">Full${s.avail < 0 ? ` (+${-s.avail})` : ""}</span>` : s.avail <= Math.ceil(s.cap * .1) ? `<b class="due-today">${s.avail} left</b>` : s.avail}</td>
     <td><div class="track"><div class="fill" style="width:${p}%;background:${col}"></div></div></td></tr>`; }).join("")}
-  <tr class="totrow"><td>Total</td><td>${tot("cap") || ""}</td><td>${tot("target") || ""}</td><td>${tot("confirmed")}</td><td>${tot("process")}</td><td>${tot("pipeline")}</td><td>${tot("cap") ? tot("cap") - tot("confirmed") : ""}</td><td></td></tr>
-  </tbody></table>`;
+  <tr class="totrow"><td>Total</td><td>${tot("cap") || ""}</td><td>${tot("target") || ""}</td><td>${tot("here")}</td><td>${tot("hand") || ""}</td><td>${tot("confirmed")}</td><td>${tot("process")}</td><td>${tot("pipeline")}</td><td>${tot("cap") ? S.reduce((n, s) => n + (s.avail || 0), 0) : ""}</td><td></td></tr>
+  </tbody></table></div>`;
 }
 
 /* ----- reports: see reports.js ----- */
@@ -1574,7 +1580,7 @@ function accountView(){
     <a class="btn" href="manual.html" target="_blank" rel="noopener">Open the user manual &amp; workflow ↗</a>
   </div></div>`;
 }
-const SETTINGS_TABS = [["school", "School"], ["database", "Shared database & sign-in"], ["users", "Users & access roles"], ["form", "Online enquiry form & QR codes"], ["visits", "Visits"], ["lists", "Lists"], ["vouchers", "Receipts & vouchers"], ["whatsapp", "WhatsApp messages"], ["reports", "Reports & emails"], ["data", "Data & backup"], ["device", "This device"]];
+const SETTINGS_TABS = [["school", "School"], ["database", "Shared database & sign-in"], ["users", "Users & access roles"], ["form", "Online enquiry form & QR codes"], ["visits", "Visits"], ["lists", "Lists"], ["vouchers", "Receipts & vouchers"], ["whatsapp", "WhatsApp & email messages"], ["reports", "Reports & emails"], ["data", "Data & backup"], ["device", "This device"]];
 function renderSettings(){
   if (!can("settings")) return accountView();
   const s = db.settings;
@@ -1632,10 +1638,10 @@ function renderSettings(){
       ${ta("marketingSources", "Marketing role sees these sources", "Users with the Marketing role see only enquiries whose source is in this list (view only).")}
     </div>
   </div>`,
-  whatsapp: () => `<div class="card"><h2>WhatsApp message templates</h2>
+  whatsapp: () => `<div class="card"><h2>WhatsApp messages for enquiries</h2>
     <p class="hint">Placeholders: {name} {student} {class} {for_class} {school} {visit} {at_time} {year} {hr_email} {docs_pending}</p>
     <div class="tpl">${Object.entries(s.tpl).map(([k, v]) => `<label class="hint"><b>${esc(k)}</b><textarea data-tpl="${esc(k)}">${esc(v)}</textarea></label>`).join("")}</div>
-  </div>`,
+  </div>` + msgTemplates(),
   reports: () => `<div class="card"><h2>Report emails</h2>
     <p class="hint" style="margin-top:0">The Google Sheet emails these reports automatically: <b>daily</b> at about 7:30 AM (yesterday's figures and today's lists) and/or <b>weekly</b> on Monday at 8 AM (last week vs the week before). Choose for each address which reports it gets.</p>
     ${reportRecipientsEditor(s)}
@@ -1765,6 +1771,7 @@ function renderDrawer(){
     ${possibleDups(l).map(({ x, why }) => `<div class="warnbox">Possible duplicate – ${esc(why)}: <b>${displayName(x)}</b> · ${esc(fmtPhone(x.phone) || x.phoneRaw)} · ${esc(x.stage)} · enquired ${fmtDate(x.date)}
       <div class="acts" style="margin-top:6px"><button class="btn sm" data-act="open" data-id="${x.id}">Open it</button>${can("delete") ? `<button class="btn sm primary" data-act="merge" data-id="${l.id}" data-other="${x.id}">Merge into this one</button>` : ""}${can("edit") ? `<button class="btn sm" data-act="not-dup" data-id="${l.id}" data-other="${x.id}">Not the same family</button>` : ""}</div>
       ${can("delete") ? "" : `<div class="hint">Ask a Manager or the Admin to merge them.</div>`}</div>`).join("")}
+    ${can("stuAdd") && waitingKids(l).length ? `<div class="note"><b>Confirmed.</b> Next step: add to Students. The seat then moves from Confirmed to Students.<div class="acts" style="margin-top:8px">${enrolBtns(l, waitingKids(l), "sm primary")}</div></div>` : ""}
     <div class="note">${lastContactLine(l)}</div>
     ${miss.length && can("edit") ? `<div class="missing"><span class="hint">Still to ask:</span> ${miss.map(([f, lab]) => `<button type="button" class="fchip" data-act="edit" data-id="${l.id}" data-focus="${f}">+ ${lab}</button>`).join("")}</div>` : ""}
     <dl class="kv">
@@ -1949,6 +1956,7 @@ function leadForm(id, pre){
     }
     save(); closeDialog(); render(); if (show) openLater(show);
     toast(l ? "Saved" : created ? "Enquiry added" : "Added to the family that is already in the list");
+    const seatOf = l || created; if (seatOf && ["Fee Paid", "Admitted"].includes(seatOf.stage) && (!l || first.stage !== l.stage)) { setTimeout(() => offerStudent(seatOf), 250); return; }
     if (created && created.phone && !CLOSED.has(created.stage) && typeof offerFirstReply === "function") setTimeout(() => offerFirstReply(created), 250);
   });
 }
@@ -2351,6 +2359,14 @@ document.addEventListener("change", e => {
   if (el.dataset.set) { db.settings[el.dataset.set] = el.type === "checkbox" ? el.checked : el.type === "number" ? +el.value : el.value; settingsChanged(); if (["counsellors", "classes", "visitSlots"].includes(el.dataset.set)) renderBadges(); }
   if (el.dataset.vday != null) { const d = +el.dataset.vday; db.settings.visitDays = el.checked ? [...new Set([...db.settings.visitDays, d])].sort() : db.settings.visitDays.filter(x => x !== d); settingsChanged(); }
   if (el.dataset.seat != null || el.dataset.target != null) render();
+  if (el.dataset.filled != null) {
+    if (!can("settings")) { render(); return; }
+    const c = el.dataset.filled, s = seatStats().find(x => x.c === c), v = Math.max(0, parseInt(el.value, 10) || 0), all = s.here + v + s.confirmed;
+    if (v !== s.hand && confirm(`Please check the seats in ${c}:\n\nStudents on the Students page: ${s.here}\nFilled by hand (not on that page): ${v}\nConfirmed enquiries: ${s.confirmed}\nTogether: ${all}${s.cap ? ` of ${s.cap} seats` : ""}${s.cap && all > s.cap ? `\n\nThat is ${all - s.cap} more than the class has.` : ""}\n\nThe number by hand must not include children who are already on the Students page. Is it right?`)) {
+      const F = db.settings.filled = db.settings.filled || {}, n = v ? v + handUsed(c) : 0; if (n) F[c] = n; else delete F[c]; settingsChanged(); toast(`${c}: ${v} filled by hand`);
+    }
+    render(); return;
+  }
   if (el.id === "qr-src") drawQR();
   if (el.id === "me" || el.id === "me2") { local.me = el.value; saveLocal(); render(); }
   if (el.hasAttribute("data-bulk-tpl")) { bulk.tplName = el.value; bulk.text = db.settings.tpl[el.value]; renderBulk(); }
@@ -2378,7 +2394,7 @@ document.addEventListener("change", e => {
       if (l.visitTime && slotLoad(l.visitDate, l.visitTime, l.id) >= (+db.settings.slotCapacity || 1)) toast("Note: that visit slot is already full");
       if ((RANK[l.stage] ?? 0) < 3 && isOpen(l)) changeStage(l, "Visit Scheduled", { silent: true });
     }
-    if (f === "feePaidDate" && l.feePaidDate && (RANK[l.stage] ?? 0) < 8) { changeStage(l, "Fee Paid", { silent: true }); toast("Moved to Fee Paid"); }
+    if (f === "feePaidDate" && l.feePaidDate && (RANK[l.stage] ?? 0) < 8) { changeStage(l, "Fee Paid", { silent: true }); toast("Moved to Fee Paid"); setTimeout(() => offerStudent(l), 50); }
     if (f === "assessmentDate" && l.assessmentDate && (RANK[l.stage] ?? 0) < 6) changeStage(l, "Assessment", { silent: true });
     touch(l); save(); render();
   }
@@ -2440,7 +2456,7 @@ async function loadBin(){
   if (ui.view === "settings") render();
 }
 function binSection(){
-  const kinds = { lead: "Enquiry", student: "Student", staff: "Staff", feeplan: "Fee structure", bill: "Student fees", account: "Account", asset: "Picture" };
+  const kinds = { lead: "Enquiry", student: "Student", staff: "Staff", feeplan: "Fee structure", bill: "Student fees", circular: "Circular", txn: "Payment", account: "Account", asset: "Picture" };
   return `<div class="card"><h2>Deleted records</h2><p class="hint">Everything that is deleted is kept${syncOn() ? " in the Google Sheet (sheet “Deleted”)" : ", up to the latest 500"}, so you can bring it back. ${syncOn() ? "To remove a family's data for good, also delete its row in that sheet." : ""}</p>
     ${!ui.binOpen ? `<button class="btn" data-act="bin">Show deleted records</button>` : !binCache ? `<div class="empty">Loading…</div>` : binCache.error ? `<div class="warnbox">Could not load: ${esc(binCache.error)}</div>` : !binCache.length ? `<div class="empty">Nothing was deleted.</div>`
       : tbl(["Deleted", "By", "What", "Name", ""], binCache.map(x => [fmtDate(isoOf(new Date(x.at))), esc(x.by || "—"), kinds[x.kind] || esc(x.kind), esc(x.name), `<button class="btn sm" data-act="unbin" data-row="${x.row}" data-id="${esc(x.id)}">Bring back</button>`]))}</div>`;
@@ -2449,6 +2465,8 @@ async function unbin(el){
   if (syncOn()) { el.disabled = true; try { await api("unbin", { row: +el.dataset.row, id: el.dataset.id }); syncState.since = ""; pull.n = 0; await pull(true); toast("Brought back"); } catch(e){ alert(e.message); } loadBin(); return; }
   const x = db.bin[+el.dataset.row]; if (!x || x.id !== el.dataset.id) return loadBin();
   if (db.leads.some(l => l.id === x.id) || recById(x.id)) { toast("It is already back in the list"); return; }
+  if (x.kind === "txn" && x.rec.studentId && !recById(x.rec.studentId)) { alert("This payment belongs to a student who was deleted. Bring the student back first."); return; }
+  if (x.kind === "txn" && x.rec.type === "refund" && !x.rec.voided && feeOf(x.rec.studentId).paid < cents(x.rec.amount)) { alert("This refund is more than the student has paid now. Bring the fee payment back first."); return; }
   logAct("Brought back after deleting", x.kind === "lead" ? x.rec : null, x.name);
   db.deletedQ = db.deletedQ.filter(i => i !== x.id); db.recDel = db.recDel.filter(i => i !== x.id);
   if (x.kind === "lead") { db.leads.push(migrateLead(x.rec)); touch(x.rec); } else saveRec(x.rec, true);
