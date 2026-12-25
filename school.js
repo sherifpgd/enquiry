@@ -161,11 +161,16 @@ function feeOf(sid){
   return { bills, net, paid, lowered, balance: net - paid, overdue: Math.max(0, Math.min(due - paid, net - paid)), next };
 }
 // what is still to be paid of each fee line. Payments that name a line count for it, everything else covers the oldest lines first
-function openLines(sid){
-  const f = feeOf(sid), L = f.bills.flatMap(b => b.lines.map((x, i) => ({ key: `${b.id}#${i}`, name: x.name, due: x.due || "", year: b.year, amt: cents(x.amount), left: cents(x.amount) }))).sort((a, b) => a.due.localeCompare(b.due) || a.year.localeCompare(b.year));
-  let pool = sumC(f.bills, b => Math.min(cents(b.discount), sumC(b.lines, x => x.amount)) / 100) + f.lowered + f.paid;
+function openLines(sid, skip){      // skip: a payment that is being corrected
+  const f = feeOf(sid), mine = txns().filter(t => t.studentId === sid && !(skip && t.id === skip.id)), gone = skip && skip.studentId === sid && !skip.voided ? cents(skip.amount) : 0, L = f.bills.flatMap(b => b.lines.map((x, i) => ({ key: `${b.id}#${i}`, name: x.name, due: x.due || "", year: b.year, amt: cents(x.amount), left: cents(x.amount) }))).sort((a, b) => a.due.localeCompare(b.due) || a.year.localeCompare(b.year));
+  let pool = sumC(f.bills, b => Math.min(cents(b.discount), sumC(b.lines, x => x.amount)) / 100) + f.lowered + f.paid - gone;
   const take = (l, most) => { const n = Math.min(l.left, most); l.left -= n; pool -= n; return n; };
-  txns().filter(t => t.type === "fee" && t.studentId === sid).forEach(t => (t.items || []).forEach(i => { let c = cents(i.amount); L.filter(l => l.name === i.name).forEach(l => { if (c > 0) c -= take(l, c); }); }));
+  // the same name twice (November of two years): the receipt then says which one
+  L.forEach(l => { l.full = `${l.name} (${l.due ? fmtDate(l.due) : l.year})`; l.label = L.some(x => x !== l && x.name === l.name) ? l.full : l.name; });
+  const got = new Map();
+  mine.filter(t => t.type === "fee").forEach(t => (t.items || []).forEach(i => { let c = cents(i.amount); L.filter(l => l.name === i.name || l.full === i.name).forEach(l => { if (c > 0) { const n = take(l, c); c -= n; if (n) got.set(t.id, [[l, n], ...(got.get(t.id) || [])]); } }); }));
+  // a refunded receipt opens its own months again
+  mine.filter(t => t.type === "refund" && !t.reduce && got.has(t.refundOf)).forEach(t => { let c = cents(t.amount); got.get(t.refundOf).forEach(g => { const n = Math.min(g[1], c); g[0].left += n; g[1] -= n; pool += n; c -= n; }); });
   L.forEach(l => { if (pool > 0) take(l, pool); });
   [...L].reverse().forEach(l => { if (pool < 0) { const n = Math.min(l.amt - l.left, -pool); l.left += n; pool += n; } });      // money that was refunded is open again
   return L;
@@ -266,7 +271,7 @@ function studentCard(id){
       ${lead && feeNum(lead) && !T.length ? `<p class="hint">The enquiry shows ${showC(cents(feeNum(lead)))} paid${lead.feePaidDate ? ` on ${fmtDate(lead.feePaidDate)}` : ""}. It is not in the accounts until you record it with Collect fee.</p>` : ""}
       ${f.bills.sort((a, b) => b.year.localeCompare(a.year)).map(b => `<div class="billbox"><div class="reghead"><b>${esc(b.year)}</b> <span class="hint">${esc(b.cls)}</span>${can("feeSet") ? `<button class="btn sm" data-act="bill-edit" data-id="${id}" data-year="${esc(b.year)}">Change</button>` : ""}</div>
         ${b.lines.map((x, i) => { const l = open.get(`${b.id}#${i}`); return `<div class="billrow"><span>${esc(x.name)}${x.due ? ` <span class="hint">due ${fmtDate(x.due)}</span>` : ""}</span><span>${!l.left && l.amt ? `<span class="delta good">Paid</span> ` : l.left < l.amt ? `<span class="hint">${showC(l.left)} open</span> ` : ""}${showC(cents(x.amount))}</span></div>`; }).join("")}${cents(b.discount) ? `<div class="billrow"><span>Discount${b.discountNote ? ` <span class="hint">${esc(b.discountNote)}</span>` : ""}</span><span>−${showC(cents(b.discount))}</span></div>` : ""}</div>`).join("") || `<p class="hint">No fees set for this student yet.</p>`}${f.lowered ? `<p class="hint">Fees lowered by refunds: ${showC(f.lowered)}</p>` : ""}
-      ${T.length ? `<h3>Payments</h3>${T.map(t => `<div class="billrow ${t.voided ? "void" : ""}"><span>${fmtDate(t.date)} · ${esc(t.method || "")}${t.type === "refund" ? " · refund" : ""}</span><span>${t.type === "refund" ? "−" : ""}${showC(cents(t.amount))} <button class="linkbtn" data-act="txn-open" data-id="${t.id}">${esc(t.receiptNo || "Open")}</button></span></div>`).join("")}` : ""}` : ""}
+      ${T.length ? `<h3>Payments</h3>${T.map(t => `<div class="billrow ${t.voided ? "void" : ""}"><span>${fmtDate(t.date)} · ${esc(t.method || "")}${t.type === "refund" ? " · refund" : ""}${t.type === "fee" && (t.items || []).length ? `<div class="hint">${esc(t.items.map(i => i.name).filter(Boolean).join(", "))}</div>` : ""}</span><span>${t.type === "refund" ? "−" : ""}${showC(cents(t.amount))} <button class="linkbtn" data-act="txn-open" data-id="${t.id}">${esc(t.receiptNo || "Open")}</button></span></div>`).join("")}` : ""}` : ""}
     </div><div class="dlg-f">
       ${lead ? `<button class="btn" data-act="open-dup" data-id="${lead.id}">Enquiry</button>` : ""}
       ${can("stuEdit") ? `<button class="btn" data-act="stu-edit" data-id="${id}">Edit</button>` : ""}
@@ -630,8 +635,23 @@ function accountSetup(){
 const expenseCats = () => { const seen = new Set(); return [...list(db.settings.expenseCats), ...recsOf("txn").filter(t => t.type === "expense").map(t => t.category)].filter(c => { const k = String(c || "").trim().toLowerCase(); return k && !seen.has(k) && seen.add(k); }); };
 const itemRow = (x = {}) => `<div class="kid item"><input type="text" class="it-n" list="dl-items" maxlength="200" placeholder="What is it for?" value="${esc(x.name)}" aria-label="Description"><input type="text" class="it-a" inputmode="decimal" placeholder="Amount" value="${x.amount ? esc(x.amount) : ""}" aria-label="Amount"><button type="button" class="x" data-act="item-rm" aria-label="Remove">×</button></div>`;
 const readItems = () => [...document.querySelectorAll("#items .item")].map(r => ({ name: r.querySelector(".it-n").value.trim(), amount: cents(r.querySelector(".it-a").value) / 100 })).filter(i => i.name || i.amount);
+// the months (fee lines) a payment is for
+const monthRows = (L, on) => `<div class="reghead"><span class="flabel">Which months or fees is this for?</span><span class="acts"><button type="button" class="btn sm" data-act="mon-tick" data-on="1">All</button><button type="button" class="btn sm" data-act="mon-tick">None</button></span></div>
+  <div class="monlist">${L.map(l => `<label class="mon ${l.left > 0 ? "" : "paid"}"><input type="checkbox" class="mon-on" value="${esc(l.key)}" data-left="${l.left}" ${l.left > 0 ? on.includes(l.key) ? "checked" : "" : "disabled"}><span>${esc(l.name)}${l.due ? ` <span class="hint">due ${fmtDate(l.due)}</span>` : ""}</span><span>${l.left > 0 ? showC(l.left) + (l.left < l.amt ? ` <span class="hint">of ${showC(l.amt)}</span>` : "") : `<span class="delta good">Paid</span>`}</span></label>`).join("")}</div>
+  <p class="hint" style="margin:6px 0 0">Tick one or more. For a part payment, lower the amount below; the oldest ticked fee is filled first.</p>`;
+const monTicks = () => [...document.querySelectorAll(".mon-on:checked")];
+const monSum = () => monTicks().reduce((n, c) => n + Number(c.dataset.left), 0);
+// spreads the money over the ticked fees; returns the receipt lines, or a text when it does not fit
+function monItems(L, keys, extra, amount){
+  const on = L.filter(l => keys.includes(l.key) && l.left > 0), out = []; let c = amount - sumC(extra, i => i.amount);
+  if (on.length !== keys.length) return "One of these fees was paid meanwhile. Please open the form again.";
+  for (const l of on) { if (c <= 0) return `The amount is not enough for ${l.name}. Untick it, or enter a higher amount.`; const n = Math.min(l.left, c); out.push({ name: l.label, amount: n / 100 }); c -= n; }
+  if (c > 0) { if (L.some(l => l.left > 0 && !keys.includes(l.key))) return `The ticked fees are ${plainC(sumC(on, l => l.left / 100))}, so ${plainC(c)} is left over. Tick another month, or lower the amount.`; out.push({ name: "Paid in advance", amount: c / 100 }); }
+  return [...out, ...extra];
+}
 // when the lines have amounts, they make the total
-function sumItems(){ const n = readItems().reduce((n, i) => n + cents(i.amount), 0), f = $("#schform"); if (n && f && f.amount) { f.amount.value = n / 100; f.amount.dispatchEvent(new Event("change")); } }
+function sumItems(){ const n = readItems().reduce((n, i) => n + cents(i.amount), 0) + monSum(), f = $("#schform"); if (n && f && f.amount) { f.amount.value = n / 100; f.amount.dispatchEvent(new Event("change")); } }
+const monAmount = () => { const f = $("#schform"), n = monSum() + readItems().reduce((n, i) => n + cents(i.amount), 0); f.amount.value = n ? n / 100 : ""; };
 const REFUND_WHY = ["Student left", "Paid twice", "Paid too much", "Service cancelled (bus, books, activity)", "Fees changed"];
 // salary: the basic pay, plus additions, minus deductions. Stored as voucher lines that add up to what is paid
 const BASIC_PAY = "Basic salary";
@@ -657,9 +677,11 @@ function payForm(kind, o = {}){
   if (refund && !stu.length) { toast("No student has paid any fees yet"); return; }
   const mode = vMode_(db.settings.voucher), mayType = mode === "hand" || (mode === "both" && can("numEdit")), sampleNo = nextVoucher(move ? "transfer" : kind);
   const names = [...new Set([...recsOf("feeplan").flatMap(p => p.lines.map(l => l.name)), "Registration fee", "Uniform", "Books", "Bus fee", "Exam fee"])];
+  // correcting a fee: its months are ticked, other lines stay as text
+  const monWas = [], ownLines = kind === "fee" && e ? (L => lastItems.filter(i => { const l = i.amount > 0 && L.find(x => x.left > 0 && !monWas.includes(x.key) && (x.label === i.name || x.full === i.name || x.name === i.name)); if (l) monWas.push(l.key); return !l; }))(openLines(e.studentId, e)) : lastItems;
   const why = e && e.reason ? REFUND_WHY.includes(e.reason) ? e.reason : "other" : "", ev = (k, d = "") => e ? e[k] || "" : d;
   const f = formDialog(title, `
-    ${fee ? pickF("Student *", "studentId", [["", ""], ...stu.map(s => [s.id, `${s.name} · ${s.cls}`])], o.student, { full: true }) + `<div class="full note" id="payinfo" hidden></div>` : ""}
+    ${fee ? pickF("Student *", "studentId", [["", ""], ...stu.map(s => [s.id, `${s.name} · ${s.cls}`])], o.student, { full: true }) + `<div class="full note" id="payinfo" hidden></div>${refund ? "" : `<div class="full" id="months" hidden></div>`}` : ""}
     ${refund ? pickF("Which receipt?", "refundOf", [e && e.refundOf ? [e.refundOf, (recById(e.refundOf) || {}).receiptNo || "Receipt"] : ["", "Not one receipt"]], ev("refundOf"), { full: true }) + pickF("Reason *", "why", [["", ""], ...REFUND_WHY, ["other", "Other (write below)"]], why) + pickF("After the refund", "after", [["lower", "The student no longer owes this amount"], ["keep", "The student still has to pay it"]], e && !e.reduce ? "keep" : "lower") : ""}
     ${kind === "expense" ? pickF("Category *", "category", [...new Set(["", ...expenseCats(), ev("category")]), ["__new", "+ New category…"]], e ? e.category : staff ? expenseCats().find(c => /salar/i.test(c)) || "" : "") + `<label class="full" id="newcat" hidden>Name of the new category *<input type="text" name="newcat" maxlength="60"></label>` + (staff ? field("Salary for the month", "forMonth", ev("forMonth", today.slice(0, 7)), { type: "month" }) : field("Paid to *", "who", ev("who"))) + (!staff && team.length ? pickF("For staff member (optional)", "forStaff", [["", "Nobody"], ...team.map(s => [s.id, s.name])], ev("forStaff"), { full: true }) : "") : ""}
     ${kind === "income" ? pickF("Category *", "category", [...new Set(["", ...list(db.settings.incomeCats), ev("category")])], ev("category")) + field("Received from", "who", ev("who")) : ""}
@@ -667,13 +689,13 @@ function payForm(kind, o = {}){
     ${field(`${staff ? BASIC_PAY : "Amount"} (${esc(money)}) *`, "amount", e ? basic ? lastItems[0].amount : staff && adj.some(i => i.amount) ? "" : e.amount : staff && cents(staff.salary) ? staff.salary : "", { attrs: 'inputmode="decimal" autocomplete="off"' })}${field("Date *", "date", ev("date", today), { type: "date", attrs: `max="${today}" ${min ? `min="${min}"` : ""}` })}
     ${move ? "" : pickF(refund || kind === "expense" ? "Paid by" : "How", "method", METHODS, ev("method", "Cash")) + pickF(kind === "fee" || kind === "income" ? "Goes into" : "Paid from", "accountId", A.map(a => [a.id, a.name]), ev("accountId", cash.id))}
     ${fee ? field(refund ? "Given to" : "Received from", "payer", ev("payer"), { attrs: 'placeholder="Parent, or another person"' }) : ""}${field(kind === "expense" ? "Bill or reference no." : "Reference / cheque no.", "ref", ev("ref"))}
-    ${move ? "" : staff ? adjEditor(adj) : `<div class="full"><span class="flabel">Details (printed)</span><div id="items">${lastItems.length ? lastItems.map(itemRow).join("") : itemRow()}</div><datalist id="dl-items">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist><button type="button" class="btn sm" data-act="item-add" style="margin-top:6px">+ Add a line</button></div>`}
+    ${move ? "" : staff ? adjEditor(adj) : `<div class="full"><span class="flabel">${kind === "fee" ? "Anything else, e.g. books or uniform (printed)" : "Details (printed)"}</span><div id="items">${ownLines.length ? ownLines.map(itemRow).join("") : itemRow()}</div><datalist id="dl-items">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist><button type="button" class="btn sm" data-act="item-add" style="margin-top:6px">+ Add a line</button></div>`}
     <label class="full">${move ? "Description (printed)" : "Other description (printed)"}<textarea name="desc" rows="2" maxlength="600" style="min-height:0" placeholder="${kind === "fee" ? "e.g. First part of term 1, rest by 15 January" : ""}">${esc(why === "other" ? e.reason : ev("desc"))}</textarea></label>
     ${mayType && !e ? field(`Voucher number${mode === "hand" ? " *" : ""}`, "vno", "", { attrs: `maxlength="30" autocomplete="off" placeholder="${mode === "hand" ? `e.g. ${esc(sampleNo)}` : `Automatic: ${esc(sampleNo)}`}"` }) : ""}${field("Private note (not printed)", "note", ev("note"), { full: !mayType || !!e })}
     ${move ? "" : `<details class="full"><summary class="flabel" style="cursor:pointer">Signature of the ${kind === "fee" || kind === "income" ? "person who pays" : "person who receives the money"} (optional)</summary><canvas class="sigpad" id="sig" style="margin-top:8px" aria-label="Sign here"></canvas><button type="button" class="btn sm" data-act="sig-clear" style="margin-top:6px">Clear</button>${e && e.sign ? `<p class="hint">The signature on this voucher stays unless you change the amount, the date or the person, or sign again.</p>` : ""}</details>`}
     ${e ? field("Why is it corrected? *", "editReason", "", { full: true }) : ""}`, e ? "Save the correction" : "Save", v => {
     if (e && outdated(e.id, at)) return outdated(e.id, at);
-    const extra = staff ? readAdj() : [], base = cents(v.amount), amount = (base + sumC(extra, i => i.amount)) / 100, now = new Date().toISOString(), items = move ? [] : staff ? extra.length ? [{ name: BASIC_PAY, amount: base / 100 }, ...extra] : [] : readItems();
+    let items; const extra = staff ? readAdj() : [], base = cents(v.amount), amount = (base + sumC(extra, i => i.amount)) / 100, now = new Date().toISOString(), lines = move ? [] : staff ? extra.length ? [{ name: BASIC_PAY, amount: base / 100 }, ...extra] : [] : readItems(), keys = kind === "fee" ? monTicks().map(c => c.value) : [];
     if (staff && base < 0) return "The basic salary can't be less than zero.";
     if (staff && extra.some(i => !i.name || !i.amount)) return "Every addition and deduction needs a name and an amount.";
     if (staff && base > 0 && !(amount > 0)) return "The deductions are as much as the pay or more, so nothing is left to pay.";
@@ -683,6 +705,12 @@ function payForm(kind, o = {}){
     if (v.category === "__new") { const n = (v.newcat || "").replace(/[,|]/g, " ").replace(/\s+/g, " ").trim(); if (!n) return "Please write the name of the new category."; v.category = expenseCats().find(c => c.toLowerCase() === n.toLowerCase()) || n; }
     if ("category" in v && !v.category) return "Please choose a category.";
     if (v.forStaff && /salar/i.test(v.category)) return "To pay a salary, open the person under Teachers & staff and choose Pay salary. Then the month, additions and deductions are kept."; if (kind === "expense" && !staff && !v.who) return "Please enter who was paid.";
+    items = lines;
+    if (keys.length) {
+      const same = e && s.id === e.studentId && cents(amount) === was && J([...keys].sort()) === J([...monWas].sort()) && J(lines) === J(ownLines);
+      items = same ? lastItems : monItems(openLines(s.id, e), keys, lines, cents(amount)); if (typeof items === "string") return items;
+      if (items.length > 30) return "One receipt can have up to 30 lines. Please make two receipts.";
+    }
     if (items.some(i => i.amount) && items.reduce((n, i) => n + cents(i.amount), 0) !== cents(amount)) return `The lines add up to ${plainC(items.reduce((n, i) => n + cents(i.amount), 0))}, but the amount is ${plainC(cents(amount))}.`;
     if (!staff && items.some(i => i.amount < 0 || (i.amount && !i.name))) return "Every line with an amount needs a description.";
     if (own(PAY_NEEDS, kind) && ["expense", "refund"].includes(kind) && cents(amount) > myLimit(kind)) return `Your role can record up to ${plainC(myLimit(kind))} in one ${kind}. Ask the Admin for more.`;
@@ -734,14 +762,18 @@ function payForm(kind, o = {}){
   if (fee) {
     const info = () => { const s = recById(f.studentId.value), x = $("#payinfo"); x.hidden = !s; if (!s) return; const b = feeOf(s.id);
       x.innerHTML = `Fees ${showC(b.net)} · paid ${showC(b.paid)} · <b>${b.balance < 0 ? `${showC(-b.balance)} paid in advance` : `balance ${showC(b.balance)}`}</b>${b.overdue ? ` · <span class="due-over">${showC(b.overdue)} overdue</span>` : ""}`; };
+    // new payment: what is overdue is ticked, otherwise the next fee
+    const months = fresh => { const s = recById(f.studentId.value), box = $("#months"); if (!box) return; const L = s ? openLines(s.id, e) : [], open = L.filter(l => l.left > 0), late = open.filter(l => !l.due || l.due < today);
+      box.hidden = !L.length; box.innerHTML = L.length ? monthRows(L, !fresh ? s.id === e.studentId ? monWas : [] : (late.length ? late : open.slice(0, 1)).map(l => l.key)) : ""; };
+    $("#months")?.addEventListener("change", monAmount);
     const pick = () => { info(); const s = recById(f.studentId.value); if (!s) return; const b = feeOf(s.id); f.payer.value = s.parent || "";
-      if (kind === "fee") { f.amount.value = Math.max(0, b.overdue || b.balance) / 100 || ""; return; }
+      if (kind === "fee") { months(true); f.amount.value = (monSum() || Math.max(0, b.overdue || b.balance)) / 100 || ""; return; }
       const R = txns().filter(t => t.type === "fee" && t.studentId === s.id && refundable(t) > 0).sort(newest);
       f.refundOf.innerHTML = R.map(t => `<option value="${esc(t.id)}">${esc(t.receiptNo || "Receipt")} · ${fmtDate(t.date)} · ${showC(refundable(t))}</option>`).join("") + `<option value="">Not one receipt</option>`;
       if (o.of && R.some(t => t.id === o.of)) f.refundOf.value = o.of;
       if (b.balance < 0) { f.after.value = "keep"; f.amount.value = -b.balance / 100; } else { f.after.value = "lower"; amt(); } };
     const amt = () => { const r = recById(f.refundOf.value); if (r) f.amount.value = Math.min(refundable(r), feeOf(f.studentId.value).paid) / 100; };
-    f.studentId.addEventListener("change", e ? () => { info(); const s = recById(f.studentId.value); if (s) f.payer.value = s.parent || ""; } : pick); if (refund) f.refundOf.addEventListener("change", amt); if (e) info(); else pick();
+    f.studentId.addEventListener("change", e ? () => { info(); months(false); const s = recById(f.studentId.value); if (s) f.payer.value = s.parent || ""; } : pick); if (refund) f.refundOf.addEventListener("change", amt); if (e) { info(); months(false); } else pick();
   }
   if (!move) f.method.addEventListener("change", () => { const a = A.find(x => (x.accType === "Cash") === (f.method.value === "Cash")); if (a) f.accountId.value = a.id; });
 }
@@ -840,6 +872,7 @@ function schoolAction(act, el){
     case "txn-open": txnCard(id); return true;
     case "txn-void": voidForm(id); return true;
     case "item-add": $("#items").insertAdjacentHTML("beforeend", itemRow()); $("#items .item:last-child input").focus(); return true;
+    case "mon-tick": document.querySelectorAll(".mon-on:not(:disabled)").forEach(c => { c.checked = !!el.dataset.on; }); dlgDirty = true; monAmount(); return true;
     case "item-rm": el.closest(".item").remove(); dlgDirty = true; sumItems(); return true;
     case "acc-setup": accountSetup(); return true;
     case "acc-edit": accountForm(id); return true;
