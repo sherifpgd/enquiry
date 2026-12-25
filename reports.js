@@ -11,9 +11,17 @@ const REPORT_TABS = [
   ["classes", "Classes & seats"], ["lost", "Lost families"], ["areas", "Areas & transport"], ["nextyear", "Next-year pool"],
   ["quality", "Data quality"], ["timing", "Enquiry timing"], ["register", "Enquiry register"]
 ];
+const REPORT_GROUPS = [["Summary", ["overview", "trends", "register"]], ["Follow-up & visits", ["followup", "visits", "pipeline", "staff", "timing"]],
+  ["Marketing", ["sources", "campaigns", "areas"]], ["Admissions", ["classes", "forecast", "lost", "nextyear"]], ["Data check", ["quality"]]];
+function repNav(){
+  const groups = REPORT_GROUPS.map(([g, keys]) => [g, keys.map(k => repTabs().find(t => t[0] === k)).filter(Boolean)]).filter(g => g[1].length);
+  if (isMobile()) return `<label class="flabel setpick noprint">Report<select data-ui="repTab">${groups.map(([g, T]) => `<optgroup label="${esc(g)}">${T.map(([k, l]) => `<option value="${k}" ${k === ui.repTab ? "selected" : ""}>${esc(l)}</option>`).join("")}</optgroup>`).join("")}</select></label>`;
+  const cur = groups.find(g => g[1].some(t => t[0] === ui.repTab));
+  return `<nav class="sectabs noprint" aria-label="Report groups">${groups.map(g => `<button type="button" data-act="rep-tab" data-tab="${g[1][0][0]}" ${g === cur ? 'aria-current="true"' : ""}>${esc(g[0])}</button>`).join("")}</nav>
+  ${cur[1].length > 1 ? `<div class="reptabs noprint">${cur[1].map(([k, l]) => `<button type="button" class="${k === ui.repTab ? "on" : ""}" data-act="rep-tab" data-tab="${k}" ${k === ui.repTab ? 'aria-current="page"' : ""}>${esc(l)}</button>`).join("")}</div>` : ""}`;
+}
 // chance (%) that a family at this stage will be admitted – editable on the Fees & forecast tab
-// seat figures only for roles allowed to see Seats
-const repTabs = () => REPORT_TABS.filter(t => t[0] !== "classes" || can("seats"));
+const repTabs = () => REPORT_TABS.filter(t => can("rep_" + t[0]));   // each report can be switched on or off per role
 const DEFAULT_PROB = { "New": 5, "No Response": 3, "Contacted": 10, "Interested": 20, "Visit Scheduled": 30, "Visited": 40,
   "Application": 70, "Assessment": 80, "Documents": 90, "Fee Paid": 100, "Admitted": 100, "Next Year": 10 };
 
@@ -90,7 +98,17 @@ function repRange(){
     default: return ["0000-01-01", "9999-12-31"];
   }
 }
+// filters on the Reports page: repL = the enquiries every report counts (refreshed by repCtx)
+const REP_FILTERS = ["cls", "source", "owner", "campaign", "acYear", "stage", "sib", "transport"];
+let repL = [];
+const repFiltered = () => REP_FILTERS.filter(k => filterOn("rf_", k));
+const repLabel = c => [rangeLabel(c), ...repFiltered().map(k => filterText("rf_", k))].join(" · ");
+function runReport(k, c){
+  const cost = (k === "sources" || k === "campaigns") && repFiltered().length;
+  return (cost ? `<div class="warnbox" style="margin-bottom:12px">Advertising spend is recorded for the whole school, so it is not reduced by the filters. Costs per enquiry and per admission look higher than they are while filters are on.</div>` : "") + REPORTS[k](c);
+}
 function repCtx(){
+  repL = db.leads.filter(l => matchesFilters(l, "rf_"));
   const t = todayISO();
   let [from, to] = repRange();
   if (ui.rep === "all") { const ds = db.leads.map(l => l.date).filter(Boolean).sort(); from = ds[0] || t; to = t; }
@@ -102,9 +120,9 @@ function repCtx(){
   else if (ui.rep !== "all") { pf = addDays(from, -span); pt = addDays(from, -1); prevLabel = `previous ${span} days`; }
   const inR = d => !!d && d >= from && d <= to;
   const inP = d => !!pf && !!d && d >= pf && d <= pt;
-  const L = db.leads.filter(l => inR(l.date)), PL = pf ? db.leads.filter(l => inP(l.date)) : [];
+  const L = repL.filter(l => inR(l.date)), PL = pf ? repL.filter(l => inP(l.date)) : [];
   const acts = [];
-  db.leads.forEach(l => l.history.forEach(h => { if (h.kind === "followup") acts.push({ l, h }); }));
+  repL.forEach(l => l.history.forEach(h => { if (h.kind === "followup") acts.push({ l, h }); }));
   return { t, from, to, span, pf, pt, prevLabel, hasPrev: !!pf, inR, inP, L, PL, valid: L.filter(repValid), pvalid: PL.filter(repValid), acts };
 }
 
@@ -162,9 +180,9 @@ const REPORTS = {
   overview(c){
     const V = c.valid, P = c.pvalid, r = (arr, n) => arr.filter(l => maxRank(l) >= n);
     const quick = arr => arr.filter(l => { const d = firstContactDays(l); return d != null && d <= 1; });
-    const fees = db.leads.filter(l => c.inR(l.feePaidDate)), pfees = db.leads.filter(l => c.inP(l.feePaidDate));
+    const fees = repL.filter(l => c.inR(l.feePaidDate)), pfees = repL.filter(l => c.inP(l.feePaidDate));
     const acts = c.acts.filter(a => c.inR(a.h.date)).length, pacts = c.acts.filter(a => c.inP(a.h.date)).length;
-    const overdue = db.leads.filter(l => isActive(l) && l.nextFollowUp && l.nextFollowUp < c.t);
+    const overdue = repL.filter(l => isActive(l) && l.nextFollowUp && l.nextFollowUp < c.t);
     const conv = arr => arr.length ? r(arr, 9).length / arr.length * 100 : 0;
     const lost = V.filter(l => l.stage === "Lost" || l.stage === "Not Reachable");
     return `<div class="grid kpis">
@@ -176,7 +194,7 @@ const REPORTS = {
       ${kpiD(c, "Visited", dn(r(V, 4).length, r(V, 4), "Visited"), r(V, 4).length, r(P, 4).length)}
       ${kpiD(c, "Admitted", dn(r(V, 9).length, r(V, 9), "Admitted"), r(V, 9).length, r(P, 9).length)}
       ${kpiD(c, "Enquiry → admission", `${conv(V).toFixed(1)}%`, conv(V), conv(P), { pp: true })}
-      ${kpiD(c, "Fees collected", dn(money(fees.reduce((s, l) => s + feeNum(l), 0)), fees, "Fees collected"), fees.reduce((s, l) => s + feeNum(l), 0), pfees.reduce((s, l) => s + feeNum(l), 0))}
+      ${!can("leadFee") ? "" : kpiD(c, "Fees collected", dn(money(fees.reduce((s, l) => s + feeNum(l), 0)), fees, "Fees collected"), fees.reduce((s, l) => s + feeNum(l), 0), pfees.reduce((s, l) => s + feeNum(l), 0))}
       ${kpiD(c, "Follow-ups logged", acts, acts, pacts)}
       ${kpiD(c, "Overdue right now", dn(overdue.length, overdue, "Overdue follow-ups"), null, null, { hint: "all periods" })}
     </div>
@@ -193,7 +211,7 @@ const REPORTS = {
   trends(c){
     const t = c.t, [ty, tm] = t.split("-").map(Number);
     const months = []; for (let i = 11; i >= 0; i--) { const d = new Date(ty, tm - 1 - i, 1); months.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`); }
-    const valid = db.leads.filter(repValid);
+    const valid = repL.filter(repValid);
     const byM = k => valid.filter(l => l.date.slice(0, 7) === k);
     const lyKey = k => `${+k.slice(0, 4) - 1}${k.slice(4)}`;
     const ml = k => `${MON[+k.slice(5) - 1]} ${k.slice(2, 4)}`;
@@ -218,7 +236,7 @@ const REPORTS = {
     const V = c.valid;
     const b = { "Same day": [], "Next day": [], "2–3 days": [], "4+ days": [], "Not contacted yet": [] };
     V.forEach(l => { const d = firstContactDays(l); b[d == null ? "Not contacted yet" : d === 0 ? "Same day" : d === 1 ? "Next day" : d <= 3 ? "2–3 days" : "4+ days"].push(l); });
-    const open = db.leads.filter(isActive);
+    const open = repL.filter(isActive);
     const od = { "1–3 days late": [], "4–7 days late": [], "8–14 days late": [], "15+ days late": [] };
     open.forEach(l => { if (!l.nextFollowUp || l.nextFollowUp >= c.t) return; const n = daysBetween(l.nextFollowUp, c.t); od[n <= 3 ? "1–3 days late" : n <= 7 ? "4–7 days late" : n <= 14 ? "8–14 days late" : "15+ days late"].push(l); });
     const never = open.filter(l => !l.history.some(h => h.kind === "followup"));
@@ -248,7 +266,7 @@ const REPORTS = {
   },
 
   visits(c){
-    const all = db.leads.filter(l => l.type === "Admission");
+    const all = repL.filter(l => l.type === "Admission");
     const att = all.filter(l => c.inR(attendedDate(l)) || (maxRank(l) >= 4 && !attendedDate(l) && c.inR(l.visitDate)));
     const ns = all.filter(l => noShowDates(l).some(c.inR));
     const booked = all.filter(l => c.inR(l.visitDate) || att.includes(l) || ns.includes(l));
@@ -280,7 +298,7 @@ const REPORTS = {
     const step = (label, a, b) => { const ds = [], used = []; V.forEach(l => { const x = firstReach(l, a), y = firstReach(l, b); if (x && y && y >= x) { ds.push(daysBetween(x, y)); used.push(l); } });
       return [label, fmtD(avg(ds)), fmtD(median(ds)), dn(used.length, used, `${label} – leads measured`)]; };
     const limit = +db.settings.stuckDays || 10;
-    const stuck = db.leads.filter(l => isActive(l) && l.stage !== "Next Year" && daysBetween(stageSince(l), c.t) > limit && daysBetween(lastActivity(l), c.t) > 3)
+    const stuck = repL.filter(l => isActive(l) && l.stage !== "Next Year" && daysBetween(stageSince(l), c.t) > limit && daysBetween(lastActivity(l), c.t) > 3)
       .sort((a, b) => daysBetween(stageSince(b), c.t) - daysBetween(stageSince(a), c.t));
     const byStage = [...groupBy(stuck, l => l.stage).entries()].sort((a, b) => (RANK[a[0]] ?? 0) - (RANK[b[0]] ?? 0));
     return card("Average time between stages", tbl(["Step", "Average", "Median", "Based on"], [
@@ -378,12 +396,12 @@ const REPORTS = {
   },
 
   forecast(c){
-    const fees = db.leads.filter(l => c.inR(l.feePaidDate));
+    const fees = repL.filter(l => c.inR(l.feePaidDate));
     const total = fees.reduce((s, l) => s + feeNum(l), 0);
     const fm = [...groupBy(fees, l => l.feePaidDate.slice(0, 7)).entries()].sort();
     const fc = [...groupBy(fees, l => l.children.map(k => k.cls).filter(Boolean)[0] || "(class not set)").entries()].sort((a, b) => b[1].length - a[1].length);
     const avgFee = +db.settings.avgFee || 0;
-    const open = db.leads.filter(l => isActive(l));
+    const open = repL.filter(l => isActive(l));
     const stages = STAGE_NAMES.filter(s => !CLOSED.has(s) || s === "Fee Paid");
     let expAdm = 0;
     const rows = stages.map(st => { const arr = open.filter(l => l.stage === st); if (!arr.length) return null; const kids = arr.reduce((n, l) => n + Math.max(1, l.children.length), 0);
@@ -391,10 +409,10 @@ const REPORTS = {
       return [chip(st), dn(arr.length, arr, `Open at ${st}`), kids,
         can("settings") ? `<input type="number" min="0" max="100" class="probin noprint" data-prob="${esc(st)}" value="${Math.round(probOf(st) * 100)}"> <span class="printonly">${Math.round(probOf(st) * 100)}</span>%` : `${Math.round(probOf(st) * 100)}%`,
         e.toFixed(1), avgFee ? money(e * avgFee) : "—"]; }).filter(Boolean);
-    const recorded = fees.filter(l => feeNum(l) > 0), missing = db.leads.filter(l => l.feePaidDate && !feeNum(l));
+    const recorded = fees.filter(l => feeNum(l) > 0), missing = repL.filter(l => l.feePaidDate && !feeNum(l));
     return `<div class="grid kpis">
-      ${kpiD(c, "Fees collected", dn(money(total), fees, "Fees collected"), total, db.leads.filter(l => c.inP(l.feePaidDate)).reduce((s, l) => s + feeNum(l), 0))}
-      ${kpiD(c, "Families paid", dn(fees.length, fees, "Families who paid fees"), fees.length, db.leads.filter(l => c.inP(l.feePaidDate)).length)}
+      ${kpiD(c, "Fees collected", dn(money(total), fees, "Fees collected"), total, repL.filter(l => c.inP(l.feePaidDate)).reduce((s, l) => s + feeNum(l), 0))}
+      ${kpiD(c, "Families paid", dn(fees.length, fees, "Families who paid fees"), fees.length, repL.filter(l => c.inP(l.feePaidDate)).length)}
       ${kpiD(c, "Average fee per family", recorded.length ? money(total / recorded.length) : "—", null, null)}
       ${kpiD(c, "Expected admissions", expAdm.toFixed(1), null, null, { hint: "from today's open pipeline" })}
       ${kpiD(c, "Expected fees", avgFee ? money(expAdm * avgFee) : "set fee in Settings", null, null)}
@@ -427,7 +445,7 @@ const REPORTS = {
     }).filter(Boolean);
     return card("Funnel by class", tbl(["Class", "Enquiries", "Contacted", "Visited", "Applied", "Admitted", "Conversion"], fr), "Families enquiring for several children are counted under each class.") +
       card(`Seat forecast – ${esc(yr)}`, tbl(["Class", "Seats", "Confirmed", "Expected from pipeline", "Projected total", "Projected free", "Status"], seat),
-        "Confirmed = Fee Paid or Admitted. Expected uses the chances on the Fees & forecast tab. Set seats per class on the Seats page.");
+        "Confirmed = Fee Paid or Admitted. Expected uses the chances on the Fees & forecast tab. Set seats per class on the Seats page. This table always counts the whole school, whatever filters are on.");
   },
 
   lost(c){
@@ -464,7 +482,7 @@ const REPORTS = {
   },
 
   nextyear(c){
-    const pool = db.leads.filter(l => l.type === "Admission" && l.stage === "Next Year");
+    const pool = repL.filter(l => l.type === "Admission" && l.stage === "Next Year");
     const byClass = [...groupBy(pool, l => l.children.map(k => k.cls).filter(Boolean)).entries()].sort((a, b) => b[1].length - a[1].length);
     const byMonth = [...groupBy(pool, l => l.date.slice(0, 7)).entries()].sort();
     return `<div class="grid kpis">${kpiD(c, "Families waiting for next year", dn(pool.length, pool, "Next-year pool"), null, null, { hint: "all periods" })}
@@ -480,24 +498,24 @@ const REPORTS = {
   },
 
   quality(){
-    const open = db.leads.filter(isActive), adm = db.leads.filter(l => l.type === "Admission");
+    const open = repL.filter(isActive), adm = repL.filter(l => l.type === "Admission");
     const dupMap = groupBy(db.leads.filter(l => l.phone), l => l.phone);
-    const dups = [...dupMap.values()].filter(a => a.length > 1).flat();
-    const odd = db.leads.filter(l => l.phone && (l.phone.length < 11 || l.phone.length > 13));
+    const dups = [...dupMap.values()].filter(a => a.length > 1).flat().filter(l => repL.includes(l));
+    const odd = repL.filter(l => l.phone && (l.phone.length < 11 || l.phone.length > 13));
     const issues = [
       ["Open leads with no next follow-up date", open.filter(l => !l.nextFollowUp), "They will never show in Follow-ups."],
       ["Open leads not assigned to anyone", open.filter(l => !l.assignedTo), "Nobody is responsible for them."],
       ["Overdue by more than 14 days", open.filter(l => l.nextFollowUp && daysBetween(l.nextFollowUp, todayISO()) > 14), "Probably forgotten – follow up or close."],
-      ["Visit scheduled but no date", db.leads.filter(l => l.stage === "Visit Scheduled" && !l.visitDate), "Won't appear on the visit calendar."],
+      ["Visit scheduled but no date", repL.filter(l => l.stage === "Visit Scheduled" && !l.visitDate), "Won't appear on the visit calendar."],
       ["Admission leads without a class", adm.filter(l => isOpen(l) && !classesOf(l)), "Breaks class demand and seat forecasts."],
-      ["Leads without a parent name", db.leads.filter(l => isOpen(l) && !l.name), "Harder to personalise messages."],
-      ["Leads without a source", db.leads.filter(l => !l.source), "Can't measure which advertising works."],
+      ["Leads without a parent name", repL.filter(l => isOpen(l) && !l.name), "Harder to personalise messages."],
+      ["Leads without a source", repL.filter(l => !l.source), "Can't measure which advertising works."],
       ["Leads without an area", adm.filter(l => isOpen(l) && !l.location), "Needed for transport planning."],
-      ["Lost without a reason", db.leads.filter(l => l.stage === "Lost" && !l.lostReason), "Hides why families choose other schools."],
-      ["Fee paid but no amount", db.leads.filter(l => l.feePaidDate && !feeNum(l)), "Fee reports will be understated."],
+      ["Lost without a reason", repL.filter(l => l.stage === "Lost" && !l.lostReason), "Hides why families choose other schools."],
+      ...(can("leadFee") ? [["Fee paid but no amount", repL.filter(l => l.feePaidDate && !feeNum(l)), "Fee reports will be understated."]] : []),
       ["Same phone number on several records", dups, "Merge or delete duplicates."],
       ["Unusual phone numbers", odd, "Check the number and country code."],
-      ["Invalid numbers", db.leads.filter(l => l.stage === "Invalid"), "Unreachable enquiries."]
+      ["Invalid numbers", repL.filter(l => l.stage === "Invalid"), "Unreachable enquiries."]
     ];
     const fields = l => [l.name, l.phone, classesOf(l), l.source, l.location, l.assignedTo, l.nextFollowUp].filter(Boolean).length / 7;
     const score = open.length ? Math.round(avg(open.map(fields)) * 100) : 100;
@@ -510,9 +528,8 @@ const REPORTS = {
   // one row per enquiry: dates, every follow-up count, first/last contact, next step and outcome
   register(c){
     const sel = (key, pairs) => `<label class="hint">${pairs.label}<select data-ui="${key}" style="width:auto;margin-left:6px">${pairs.opts.map(([v, l]) => `<option value="${esc(v)}" ${String(ui[key] || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
-    const sources = [...new Set(c.L.map(l => l.source).filter(Boolean))].sort();
-    let L = c.L.filter(l => (!ui.regType || l.type === ui.regType) && (!ui.regStage || l.stage === ui.regStage) &&
-      (!ui.regSource || l.source === ui.regSource) && (!ui.regCamp || (ui.regCamp === "__none" ? !l.campaign : l.campaign === ui.regCamp)) && (!ui.regOwner || (ui.regOwner === "__none" ? !l.assignedTo : l.assignedTo === ui.regOwner)));
+    const nfu = l => l.history.filter(h => h.kind === "followup").length;
+    let L = c.L.filter(l => (!ui.regType || l.type === ui.regType) && (!ui.regFu || (ui.regFu === "0" ? !nfu(l) : ui.regFu === "1" ? nfu(l) >= 1 && nfu(l) <= 2 : nfu(l) >= 3)));
     L = L.slice().sort((a, b) => ui.regSort === "old" ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date));
     const fus = l => l.history.filter(h => h.kind === "followup");
     const contact = h => h ? `${fmtDate(h.date)}${h.channel ? ` · ${esc(h.channel)}` : ""}${h.outcome ? ` · ${esc(h.outcome)}` : ""}` : `<span class="muted">—</span>`;
@@ -520,10 +537,7 @@ const REPORTS = {
     const controls = `<div class="regctl noprint">
       ${sel("regView", { label: "Show", opts: [["", "Table"], ["full", "Table + full follow-up history"]] })}
       ${sel("regType", { label: "Type", opts: [["", "All"], ["Admission", "Admission"], ["Job", "Job"], ["Other", "Other"]] })}
-      ${sel("regStage", { label: "Stage", opts: [["", "All"], ...STAGE_NAMES.map(s => [s, s])] })}
-      ${sel("regSource", { label: "Source", opts: [["", "All"], ...sources.map(s => [s, s])] })}
-      ${campaignList().length ? sel("regCamp", { label: "Campaign", opts: [["", "All"], ...campaignList().map(s => [s, s]), ["__none", "No campaign"]] }) : ""}
-      ${can("viewAll") ? sel("regOwner", { label: "Assigned", opts: [["", "Anyone"], ...staffNames().map(n => [n, n]), ["__none", "Unassigned"]] }) : ""}
+      ${sel("regFu", { label: "Follow-ups", opts: [["", "Any number"], ["0", "None yet"], ["1", "1–2"], ["3", "3 or more"]] })}
       ${sel("regSort", { label: "Order", opts: [["", "Newest first"], ["old", "Oldest first"]] })}</div>`;
     const kpis = `<div class="grid kpis">${kpiD({ hasPrev: false }, "Enquiries listed", dn(L.length, L, "Enquiry register"), null, null)}
       ${kpiD({ hasPrev: false }, "Follow-ups logged", total, null, null)}
@@ -576,20 +590,21 @@ const REPORTS = {
 /* ---------- page ---------- */
 function renderReports(){
   drillReg.clear();
-  if (!repTabs().some(t => t[0] === ui.repTab)) ui.repTab = "overview";
+  if (!repTabs().some(t => t[0] === ui.repTab)) ui.repTab = repTabs()[0][0];
   const c = repCtx();
   const pr = [["week", "This week"], ["month", "This month"], ["lastmonth", "Last month"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["year", "This year"], ["all", "All time"], ["custom", "Custom…"]];
   const tabName = repTabs().find(t => t[0] === ui.repTab)[1];
   let body;
-  try { body = REPORTS[ui.repTab](c); } catch (e) { console.error(e); body = `<div class="warnbox">This report could not be built: ${esc(e.message)}</div>`; }
+  try { body = runReport(ui.repTab, c); } catch (e) { console.error(e); body = `<div class="warnbox">This report could not be built: ${esc(e.message)}</div>`; }
   return `<div class="top"><h1>Reports</h1>
     <select data-ui="rep" style="width:auto" class="noprint" aria-label="Report period">${pr.map(([v, l]) => `<option value="${v}" ${ui.rep === v ? "selected" : ""}>${l}</option>`).join("")}</select>
     ${ui.rep === "custom" ? `<input type="date" data-ui="repFrom" value="${c.from}" style="width:auto" class="noprint"><input type="date" data-ui="repTo" value="${c.to}" style="width:auto" class="noprint">` : ""}
-    ${can("export") ? `<button class="btn noprint" data-act="rep-export">Excel</button><button class="btn noprint desk-only" data-act="rep-export-all">All reports to Excel</button>` : ""}
-    <button class="btn noprint" data-act="rep-pdf" title="Download this report as a designed PDF">PDF</button><button class="btn noprint" data-act="rep-pdf-all" title="All 14 reports in one PDF with a contents page">All reports PDF</button></div>
-  <div class="reptabs noprint" role="tablist">${repTabs().map(([k, l]) => `<button role="tab" aria-selected="${k === ui.repTab}" class="${k === ui.repTab ? "on" : ""}" data-act="rep-tab" data-tab="${k}">${l}</button>`).join("")}</div>
-  <div class="printhead"><b>${esc(db.settings.schoolName)}</b> – ${esc(tabName)} report · ${rangeLabel(c)} · printed ${fmtDate(todayISO())}</div>
-  <p class="hint noprint" style="margin:0 0 10px">${rangeLabel(c)}${c.hasPrev ? ` · compared with the ${c.prevLabel}` : ""} · click any underlined number to see the families behind it.</p>
+    ${can("repExport") ? `<button class="btn noprint" data-act="rep-export">Excel</button><button class="btn noprint desk-only" data-act="rep-export-all">All reports to Excel</button>` : ""}
+    ${can("repPdf") ? `<button class="btn noprint" data-act="rep-pdf" title="Download this report as a designed PDF">PDF</button><button class="btn noprint" data-act="rep-pdf-all" title="All reports in one PDF with a contents page">All reports PDF</button>` : ""}</div>
+  ${repNav()}
+  ${filterBar("rf_", REP_FILTERS.filter(k => ["cls", "source", "owner", "acYear"].includes(k) && (k !== "owner" || can("viewAll"))), ["stage", "campaign", "sib", "transport"])}
+  <div class="printhead"><b>${esc(db.settings.schoolName)}</b> – ${esc(tabName)} report · ${esc(repLabel(c))} · printed ${fmtDate(todayISO())}</div>
+  <p class="hint noprint" style="margin:0 0 10px">${esc(repLabel(c))}${c.hasPrev ? ` · compared with the ${c.prevLabel}` : ""} · click any underlined number to see the families behind it.</p>
   <div id="repbody">${body}</div>`;
 }
 
@@ -618,13 +633,13 @@ function exportReports(all){
   const c = repCtx(), wb = XLSX.utils.book_new(), used = new Set(), tmp = document.createElement("div");
   const tabs = all ? repTabs() : repTabs().filter(t => t[0] === ui.repTab);
   for (const [k, label] of tabs) {
-    try { tmp.innerHTML = REPORTS[k](c); } catch (e) { continue; }
+    try { tmp.innerHTML = runReport(k, c); } catch (e) { continue; }
     tablesToBook(wb, tmp, all ? label.slice(0, 14) : "", used);
   }
   if (!wb.SheetNames.length) { toast("No tables in this report to export"); return; }
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["School", db.settings.schoolName], ["Report", all ? "All reports" : repTabs().find(t => t[0] === ui.repTab)[1]], ["Period", rangeLabel(c)], ["Exported", new Date().toLocaleString()], ["By", meName()]]), "About");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["School", db.settings.schoolName], ["Report", all ? "All reports" : repTabs().find(t => t[0] === ui.repTab)[1]], ["Period and filters", repLabel(c)], ["Exported", new Date().toLocaleString()], ["By", meName()]]), "About");
   XLSX.writeFile(wb, `${all ? "all-reports" : ui.repTab + "-report"}-${todayISO()}.xlsx`);
-  logAct("Exported", null, `${all ? "All reports" : repTabs().find(t => t[0] === ui.repTab)[1] + " report"} (${rangeLabel(c)})`); save();
+  logAct("Exported", null, `${all ? "All reports" : repTabs().find(t => t[0] === ui.repTab)[1] + " report"} (${repLabel(c)})`); save();
   // drill links created while exporting must not replace the ones on screen
   render();
 }
@@ -634,11 +649,11 @@ const PDF_CSS = `
 @page{size:A4;margin:14mm 12mm 16mm;
   @bottom-left{content:__FOOT__;font:8pt Inter,Arial,sans-serif;color:#7a8599}
   @bottom-right{content:"Page " counter(page) " of " counter(pages);font:8pt Inter,Arial,sans-serif;color:#7a8599}}
-:root{--accent:#2557e8;--accent-2:#6d4ae8;--text:#0f172a;--muted:#5f6b80;--border:#e2e7f0;--surface:#fff;--surface2:#f4f6fb;
+:root{--accent:#0a6e78;--text:#0f172a;--muted:#5f6b80;--border:#e2e7f0;--surface:#fff;--surface2:#f4f6fb;
   --s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;--good:#0b8a3e;--bad:#c62f2f;--ok:#16a34a;--warn:#c27803;--danger:#c62f2f;color-scheme:light}
 *{box-sizing:border-box}
 html,body{margin:0;background:#fff;color:var(--text);font:9.5pt/1.45 Inter,"Segoe UI",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.cover{border-radius:14px;padding:18px 20px;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent-2));display:flex;gap:16px;align-items:center;margin-bottom:14px}
+.cover{border-radius:14px;padding:18px 20px;color:#fff;background:var(--accent);display:flex;gap:16px;align-items:center;margin-bottom:14px}
 .cover .lg{width:46px;height:46px;border-radius:12px;background:rgba(255,255,255,.18);display:grid;place-items:center;flex:0 0 auto}
 .cover h1{margin:0;font-size:19pt;letter-spacing:-.02em;line-height:1.15}
 .cover .sub{opacity:.9;font-size:9.5pt;margin-top:3px}
@@ -720,11 +735,11 @@ function buildPdfDoc(all){
   const c = repCtx(), s = db.settings;
   const tabs = all ? repTabs() : repTabs().filter(t => t[0] === ui.repTab);
   const title = all ? "Admissions report pack" : `${tabs[0][1]} report`;
-  const period = rangeLabel(c), printed = new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-  const foot = `"${String(s.schoolName || "").replace(/"/g, "")} · ${title} · ${period} · Confidential – contains parent data"`;
+  const period = repLabel(c), printed = new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const foot = `"${String(s.schoolName || "").replace(/"/g, "")} · ${title} · ${rangeLabel(c)} · Confidential – contains parent data"`;
   const logo = `<svg width="30" height="30" viewBox="0 0 512 512"><path d="M256 140 116 210l140 70 140-70z" fill="#fff"/><path d="M172 250v68c0 38 168 38 168 0v-68l-84 42z" fill="#fff" opacity=".85"/><path d="M380 218v82" stroke="#fff" stroke-width="16" stroke-linecap="round"/><circle cx="380" cy="314" r="16" fill="#fbbf24"/></svg>`;
   const sections = tabs.map(([k, label], i) => {
-    let body; try { body = cleanForPdf(REPORTS[k](c)); } catch (e) { body = `<div class="warnbox">This report could not be built: ${esc(e.message)}</div>`; }
+    let body; try { body = cleanForPdf(runReport(k, c)); } catch (e) { body = `<div class="warnbox">This report could not be built: ${esc(e.message)}</div>`; }
     return `<section class="rep ${i === 0 && !all ? "first" : ""}"><div class="sechead">${all ? `<span class="n">${i + 1}</span>` : ""}<h2>${esc(label)}</h2><span class="p">${esc(period)}</span></div>${body}</section>`;
   }).join("");
   drillReg.clear();   // links made while building the PDF are not needed
@@ -741,15 +756,17 @@ function buildPdfDoc(all){
 function printPdf(all){
   const html = buildPdfDoc(all);
   const label = all ? "All reports" : (repTabs().find(t => t[0] === ui.repTab) || [])[1] + " report";
-  logAct("Printed / saved PDF", null, `${label} (${rangeLabel(repCtx())})`); save();
+  const said = () => { logAct("Printed / saved PDF", null, `${label} (${repLabel(repCtx())})`); save(); };
   render();  // keep the on-screen drill-down links working
   if (isMobile()) {            // phones: open the document in a new tab, it prints itself
     const w = window.open("", "_blank");
     if (!w) { toast("Allow pop-ups to save the PDF"); return; }
+    said();
     w.document.write(html.replace("</body>", `<script>(document.fonts?document.fonts.ready:Promise.resolve()).then(function(){setTimeout(function(){print()},300)})<\/script></body>`));
     w.document.close();
     return;
   }
+  said();
   document.getElementById("pdf-frame")?.remove();
   const f = document.createElement("iframe");
   f.id = "pdf-frame"; f.setAttribute("aria-hidden", "true");
@@ -779,10 +796,10 @@ function reportAction(act, el){
       const month = $("#sp-month").value, kind = $("#sp-kind").value, name = $("#sp-name").value.trim(), amount = +$("#sp-amt").value;
       if (!month || !name || !(amount > 0)) { toast("Enter month, name and amount"); return true; }
       db.settings.spend = [...(db.settings.spend || []), { id: uid(), month, kind, name, amount }];
-      logAct("Advertising spend added", null, `${month} · ${kind} ${name} · ${amount}`); settingsChanged(); render(); return true; }
-    case "spend-del":
+      settingsChanged(); render(); return true; }
+    case "spend-del": { const x = (db.settings.spend || []).find(s => s.id === el.dataset.id); if (!x || !confirm(`Remove ${x.name}, ${plainC(cents(x.amount))}?`)) return true; }
       db.settings.spend = (db.settings.spend || []).filter(s => s.id !== el.dataset.id);
-      logAct("Advertising spend removed"); settingsChanged(); render(); return true;
+      settingsChanged(); render(); return true;
   }
   return false;
 }

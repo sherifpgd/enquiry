@@ -228,7 +228,7 @@ function pasteForm(prefill){
   <div class="dlg-b">
     <p class="hint" style="margin-top:0">Paste a WhatsApp message or chat, an online-form message, an email, or a Facebook/Instagram lead (text or CSV). Several enquiries at once are fine. English, Arabic and Malayalam are understood.</p>
     ${canClip ? `<button class="btn" data-act="paste-clip" style="margin-bottom:8px">${ICON_CLIP} Paste from clipboard</button>` : ""}
-    <textarea id="paste-t" style="min-height:190px" placeholder="[12/11/26, 10:15] +971 50 123 4567: Hi, I want admission for my son Adam in KG2…">${esc(prefill || "")}</textarea>
+    <textarea id="paste-t" aria-label="Pasted messages" style="min-height:190px" placeholder="[12/11/26, 10:15] +971 50 123 4567: Hi, I want admission for my son Adam in KG2…">${esc(prefill || "")}</textarea>
     <p class="hint" style="margin-bottom:0">On Android you can also <b>Share</b> a message from WhatsApp straight to the installed tracker.</p>
   </div>
   <div class="dlg-f"><button class="btn" data-act="close-dlg">Cancel</button><button class="btn primary" data-act="paste-go">Read enquiry</button></div>`);
@@ -295,7 +295,8 @@ function bulkReview(list_){
   <div class="dlg-f"><button class="btn" data-act="close-dlg">Cancel</button><button class="btn primary" data-act="bulk-save">Save selected</button></div>`);
 }
 function bulkSave(){
-  const made = [], repeats = [];
+  const made = [], repeats = [], bad = [...document.querySelectorAll(".br-on")].filter(cb => cb.checked).map(cb => document.querySelector(`.br-phone[data-i="${cb.dataset.i}"]`)).filter(x => !normPhone(x.value));
+  if (bad.length) { bad[0].focus(); toast(`${bad.length} ticked row${bad.length === 1 ? " has" : "s have"} no valid phone number. Correct or untick ${bad.length === 1 ? "it" : "them"} first.`); return; }
   document.querySelectorAll(".br-on").forEach(cb => {
     if (!cb.checked) return;
     const i = +cb.dataset.i, p = Object.assign({}, bulkParsed[i]);
@@ -318,11 +319,7 @@ function createLeadFromParsed(p){
   const children = (p.children || []).map(k => ({ id: uid(), name: k.name || "", cls: normCls(k.cls || "") })).filter(k => k.name || k.cls);
   const dup = db.leads.find(x => x.phone === phone);
   if (dup) {
-    logAct("Repeat enquiry", dup, children.map(k => k.cls).filter(Boolean).join(", "));
-    dup.history.push({ id: uid(), at: now, date: p.date || t, kind: "note", by: meName(), note: `Repeat enquiry (pasted)${p.notes ? ": " + p.notes.slice(0, 300) : ""}` });
-    children.forEach(k => { if (!dup.children.some(c => c.cls === k.cls && (c.name || "") === (k.name || ""))) dup.children.push(k); });
-    if (!isOpen(dup) && dup.stage !== "Admitted") changeStage(dup, "New", { silent: true });
-    dup.nextFollowUp = t; touch(dup);
+    repeatEnquiry(dup, Object.assign({}, p, { children }), "pasted");
     return { lead: dup, repeat: true };
   }
   const nl = migrateLead({ id: uid(), createdAt: p._at || now, date: p.date || t, name: p.name || "", email: p.email || "", phone, phoneRaw: p.phone,

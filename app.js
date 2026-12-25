@@ -23,41 +23,13 @@ const OUTCOMES = ["Answered","No answer","Busy / call back","Switched off","Wron
 const CHANNELS = ["Call","WhatsApp","Email","Walk-in","Visit","SMS"];
 const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
-/* access roles (enforced by the Google Sheet server; the app hides what a role can't use) */
-// default rules per role; the Admin can change them in Settings → Users & access roles → Role rules
-const PAGES = ["followups","visits","seats","jobs"];
-const ROLES = {
-  Admin:      ["edit","viewAll","delete","export","import","reports","activity","assign","bulk","settings","users", ...PAGES],
-  Manager:    ["edit","viewAll","delete","export","import","reports","activity","assign","bulk", ...PAGES],
-  Counsellor: ["edit","reports","bulk", ...PAGES],
-  Reception:  ["edit","viewAll","assign", ...PAGES],
-  Partner:    ["viewAll","reports", ...PAGES],
-  Marketing:  ["reports"]      // view only, no seats; the server sends only social-media enquiries
-};
-// what the Admin can switch on or off per role (settings and users always stay with the Admin)
-const PERMS = [
-  ["followups", "Follow-ups page", "page"], ["visits", "Visit calendar", "page"], ["seats", "Seats & admission targets", "page"], ["jobs", "Job enquiries page", "page"],
-  ["reports", "Reports", "page"], ["activity", "Activity log", "page"],
-  ["viewAll", "See every counsellor's enquiries (off = own and unassigned only)", "data"], ["edit", "Add and edit enquiries, call, WhatsApp, book visits", "data"],
-  ["assign", "Assign enquiries to counsellors", "data"], ["bulk", "WhatsApp many families at once", "data"], ["delete", "Delete and merge enquiries", "data"],
-  ["export", "Export to Excel (PDF of reports is always allowed)", "data"], ["import", "Import Excel", "data"]];
-function permsOf(r){
-  if (r === "Admin") return ROLES.Admin;
-  const rr = ((db.settings || {}).roleRules || {})[r];
-  return Array.isArray(rr) ? rr.filter(p => p !== "settings" && p !== "users") : (ROLES[r] || []);
-}
-const hasCustomRules = r => r !== "Admin" && Array.isArray(((db.settings || {}).roleRules || {})[r]);
-const ROLE_INFO = {
-  Admin: "Everything, including users, settings, import and delete",
-  Manager: "All enquiries, reports, activity log, assign, export and delete",
-  Counsellor: "Only their own and unassigned enquiries. Cannot delete or export",
-  Reception: "Capture enquiries, book visits and assign them to counsellors",
-  Partner: "View only: see and filter all enquiries, their details and reports. Cannot add, edit, delete, message or export. Can change their own password",
-  Marketing: "View only, and only enquiries from social media sources (set in Settings → Lists): their details and reports. Cannot add, edit, delete, message or export"
-};
+// what each role may see and do is in access.js
 // actions that change data or contact families – blocked for view-only roles
-const EDIT_ACTS = new Set(["new","paste","paste-go","paste-clip","bulk-save","fr-send","resched","fresched","edit","log","call","wa","wa-send","book","visited","noshow","snooze","stage","to-adm","to-job",
-  "mark-job","add-kid","rm-kid","delete","sel","sel-all","bulk-sel","bulk-ids","bulk-send","daily-lists","import","restore","clear-all","spend-add","spend-del"]);
+const ADD_ACTS = new Set(["new","paste","paste-go","paste-clip","bulk-save"]);
+const EDIT_ACTS = new Set(["fr-send","resched","fresched","edit","log","call","wa","wa-send","book","visited","noshow","snooze","stage","to-adm","to-job",
+  "mark-job","note-save","sel","sel-all","bulk-sel","bulk-ids","bulk-send","daily-lists"]);
+const ACT_NEEDS = { delete: "delete", merge: "delete", import: "import", restore: "settings", "clear-all": "settings", backup: "settings", "copy-show": "settings", "copy-all": "settings", "copy-back": "settings", "spend-add": "settings", "spend-del": "settings", "export-xlsx": "export", "drill-export": "export", "act-export": "actExport",
+  "bulk-sel": "bulk", "bulk-ids": "bulk", "bulk-send": "bulk", "rep-export": "repExport", "rep-export-all": "repExport", "rep-pdf": "repPdf", "rep-pdf-all": "repPdf" };
 const mq = window.matchMedia("(max-width: 860px)");
 const isMobile = () => mq.matches;
 const ICON = {
@@ -80,6 +52,8 @@ const DEFAULT_SETTINGS = {
   seats: {}, targets: {},
   swapDates: true,
   blockPastFollowUp: true,
+  currentYear: "", expenseCats: "Salaries, Rent, Electricity & water, Internet & phone, Transport & fuel, Books & supplies, Cleaning, Repairs, Marketing, Government fees, Bank charges, Other",
+  incomeCats: "Registration fee, Books & uniform, Transport, Events, Other",
   avgFee: "", stuckDays: 10, reportEmails: "", reportRecipients: [], spend: [], stageProb: {},
   tpl: {
     "First reply": "Dear {name}, thank you for your admission enquiry{for_class} at {school}. We would be happy to share details and invite you for a school visit. When would be a convenient time to talk?",
@@ -97,7 +71,7 @@ const DEFAULT_SETTINGS = {
 let db = load();
 let local = readJSON(KEY + ".local", { syncUrl:"", session:null, me:"", lastSync:"", notifiedDay:"" });
 const ui = Object.assign({ view:"dashboard", q:"", status:"All", type:"All", stage:"", source:"", owner:"", heat:"", sort:"date-desc",
-  range:"all", calWeek:0, rep:"month", repTab:"overview", regView:"", regType:"", regStage:"", regSource:"", regOwner:"", regSort:"", regCamp:"", campaign:"", sib:"", repFrom:"", repTo:"", seatYear:"", filtersOpen:false, actRange:"7", actUser:"", actType:"", actQ:"" }, readJSON(KEY + ".ui", {}));
+  range:"all", calWeek:0, rep:"month", repTab:"overview", regView:"", regType:"", regStage:"", regSource:"", regOwner:"", regSort:"", regCamp:"", actArea:"", actFrom:"", actTo:"", binOpen:false, campaign:"", sib:"", repFrom:"", repTo:"", seatYear:"", setTab:"school", filtersOpen:false, actRange:"7", actUser:"", actType:"", actQ:"" }, readJSON(KEY + ".ui", {}));
 let sel = new Set();
 let drawerId = null;
 let bulk = null;
@@ -108,11 +82,17 @@ function readJSON(k, def){ try { const v = localStorage.getItem(k); return v ? O
 function load(){
   let d = null;
   try { const s = localStorage.getItem(KEY); if (s) d = JSON.parse(s); } catch(e){}
-  if (!d) d = { leads: [], settings: {}, seeded: false };
+  if (!d || typeof d !== "object") {
+    // never write an empty list over stored data that could not be read: keep it aside first
+    try { const raw = localStorage.getItem(KEY); if (raw) localStorage.setItem(KEY + ".unreadable." + Date.now(), raw); } catch(e){}
+    d = { leads: [], settings: {}, seeded: false };
+  }
   d.settings = mergeSettings(d.settings);
   d.leads = (d.leads || []).map(migrateLead);
   d.dirty = d.dirty || []; d.deletedQ = d.deletedQ || [];
+  d.recs = d.recs || []; d.recDirty = d.recDirty || []; d.recDel = d.recDel || [];
   d.activity = d.activity || []; d.actQ = d.actQ || [];
+  d.base = d.base || {}; d.restored = d.restored || []; d.bin = d.bin || [];
   return d;
 }
 function mergeSettings(s){
@@ -139,6 +119,7 @@ function migrateLead(l){
   const defs = { email:"", campaign:"", sibling:"", siblingInfo:"", visitReminded:"", transport:"", lostReason:"", visitTime:"", assessmentDate:"", feePaidDate:"", feeAmount:"",
     assignedTo:"", academicYear:"", notes:"", location:"", name:"", phone:"", phoneRaw:"", nextFollowUp:"", visitDate:"", type:"Admission", stage:"New" };
   for (const [k, v] of Object.entries(defs)) if (l[k] == null) l[k] = v;
+  l.children.forEach((k, i) => { if (!k.id) k.id = `${l.id}-${i}`; });        // the same on every device
   if (!l.docs || typeof l.docs !== "object") l.docs = {};
   if (!Array.isArray(l.history)) l.history = [];
   if (!l.updatedAt) l.updatedAt = l.createdAt || new Date().toISOString();
@@ -146,32 +127,109 @@ function migrateLead(l){
   if (!l.transport && /transport/i.test(l.notes)) l.transport = "Yes";
   return l;
 }
-function save(){
-  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch(e){ toast("Could not save – browser storage is blocked or full"); }
-  if (syncOn()) scheduleFlush();
+function save(){ flushRecLogs(); persist(); if (syncOn()) scheduleFlush(); }
+// Browser storage is limited (about 5 million characters). When it is full, everything the shared sheet also has is left out first,
+// so changes that have not been sent yet are always kept.
+function persist(){
+  const put = o => { try { localStorage.setItem(KEY, JSON.stringify(o)); return true; } catch(e){ return false; } };
+  let ok = put(db);
+  if (!ok) {
+    const mine = new Set([...db.dirty, ...db.recDirty]), lean = Object.assign({}, db, { activity: db.activity.slice(-300) });
+    if (syncOn()) lean.recs = db.recs.map(r => !mine.has(r.id) && (r.sign || r.data) ? Object.assign({}, r, { sign: "", data: "", updatedAt: "" }) : r);
+    ok = put(lean);
+    if (!ok && syncOn()) ok = put(Object.assign(lean, { activity: [], leads: db.leads.filter(l => mine.has(l.id)), recs: db.recs.filter(r => mine.has(r.id)) }));
+  }
+  storageWarning(!ok);
+  return ok;
+}
+function storageWarning(on){
+  let b = document.getElementById("nosave"); if (!on) { b?.remove(); return; }
+  if (b) return;
+  b = document.createElement("div"); b.id = "nosave"; b.setAttribute("role", "alert");
+  b.innerHTML = `<b>This device can't save any more.</b> ${syncOn() ? "Keep this page open until the sync shows “Synced”, then free some storage." : "The browser storage is full or blocked. Download a backup before you close this page."} <button class="btn sm" data-act="${syncOn() ? "sync-now" : "backup"}">${syncOn() ? "Sync now" : "Download backup"}</button>`;
+  document.body.appendChild(b);
 }
 function saveLocal(){ try { localStorage.setItem(KEY + ".local", JSON.stringify(local)); } catch(e){} }
 function saveUI(){ try { localStorage.setItem(KEY + ".ui", JSON.stringify(ui)); } catch(e){} }
-function touch(l){
-  // always newer than the version this edit is based on (protects against clock differences between devices)
-  const now = Date.now(), prev = Date.parse(l.updatedAt || "") || 0;
-  l.updatedAt = new Date(Math.max(now, prev + 1)).toISOString();
-  if (!db.dirty.includes(l.id)) db.dirty.push(l.id); }
+
+/* ---------- two people change the same record: both changes are kept ----------
+   known = each record as the shared sheet last had it; db.base = that version for records changed here and not sent yet. */
+const known = new Map(), J = v => JSON.stringify(v);
+let setSnap = "";       // the settings as last received or sent
+function learn(){ const D = new Set([...db.dirty, ...db.recDirty]); known.clear(); if (db.cacheUser) [...db.leads, ...db.recs].forEach(x => { if (!D.has(x.id)) known.set(x.id, J(x)); }); setSnap = db.settingsDirty && db.settingsWas || J(db.settings); }
+const keepBase = id => { if (db.cacheUser && !db.base[id] && known.has(id)) db.base[id] = known.get(id); };
+// same object, new content: a form or panel that is open keeps working on the real record
+function into(target, src){ for (const k of Object.keys(target)) if (!(k in src)) delete target[k]; return Object.assign(target, src); }
+const isObj = v => !!v && typeof v === "object" && !Array.isArray(v);
+function merge3(base, mine, theirs){
+  const out = {};
+  for (const k of new Set([...Object.keys(theirs || {}), ...Object.keys(mine || {})])) {
+    const b = (base || {})[k], m = mine[k], t = theirs[k], put = v => { if (v !== undefined) out[k] = v; };
+    if (k === "history" && Array.isArray(m) && Array.isArray(t)) { const ids = new Set(m.map(h => h.id)); put([...m, ...t.filter(h => !ids.has(h.id))].sort((x, y) => String(x.at || x.date).localeCompare(String(y.at || y.date)))); }
+    else if (J(m) === J(b)) put(t);
+    else if (J(t) === J(b) || J(m) === J(t)) put(m);
+    else if (isObj(m) && isObj(t)) put(merge3(isObj(b) ? b : {}, m, t));
+    else if (k === "notes" || k === "footer") put(String(m || "").includes(t || "") ? m : String(t || "").includes(m || "") ? t : `${t}\n${m}`);
+    else if (Array.isArray(m) && Array.isArray(t) && k !== "lines" && k !== "items") {      // children, spending, report emails: what either side added stays, what either side removed goes
+      const id = x => isObj(x) ? x.id || J(x) : J(x), B = new Map((b || []).map(x => [id(x), x])), M = new Map(m.map(x => [id(x), x])), T = new Map(t.map(x => [id(x), x]));
+      put([...m.filter(x => T.has(id(x)) || !B.has(id(x)) || J(x) !== J(B.get(id(x)))).map(x => T.has(id(x)) && J(x) === J(B.get(id(x))) ? T.get(id(x)) : x), ...t.filter(x => !M.has(id(x)) && (!B.has(id(x)) || J(x) !== J(B.get(id(x)))))]);
+    }
+    else put(m);
+  }
+  return out;
+}
+const later = prev => new Date(Math.max(Date.now(), (Date.parse(prev || "") || 0) + 1)).toISOString();     // always newer than the version it is based on, whatever this device's clock says
+function touch(l){ keepBase(l.id); l.updatedAt = later(l.updatedAt); if (!db.dirty.includes(l.id)) db.dirty.push(l.id); }
+// deleting: offline the copy is kept here, with the shared sheet the script keeps it (Settings → Data → Deleted records)
+function dropLead(l){
+  if (!syncOn()) toBin("lead", l, plainName(l));
+  db.leads = db.leads.filter(x => x !== l); db.dirty = db.dirty.filter(x => x !== l.id); delete db.base[l.id]; sel.delete(l.id);
+  if (!db.deletedQ.includes(l.id)) db.deletedQ.push(l.id);
+  db.restored = db.restored.filter(x => x !== l.id);
+}
+function toBin(kind, rec, name){ db.bin.push({ at: new Date().toISOString(), by: meName(), kind, id: rec.id, name, rec }); if (db.bin.length > 500) db.bin.shift(); }
+const unsent = () => db.dirty.length + db.deletedQ.length + db.recDirty.length + db.recDel.length + db.actQ.length + (db.settingsDirty && can("settings") ? 1 : 0);
+
+/* ---------- settings: every change is logged with the old and the new value ---------- */
 function settingsChanged(){
-  db.settingsUpdatedAt = new Date().toISOString(); db.settingsDirty = true; save();
-  clearTimeout(settingsChanged.t); settingsChanged.t = setTimeout(() => { logAct("Settings changed"); save(); }, 4000);
+  if (!db.settingsDirty) { db.settingsWas = setSnap; db.settingsWasAt = db.settingsUpdatedAt || ""; db.settingsLogged = setSnap; }
+  db.settingsUpdatedAt = later(db.settingsUpdatedAt); db.settingsDirty = true; syncState.setAt = Date.now(); save();
+  clearTimeout(settingsChanged.t); settingsChanged.t = setTimeout(() => { logSettings(); if (!syncOn()) { db.settingsDirty = !!local.syncUrl; setSnap = J(db.settings); } save(); }, 4000);      // once typing pauses
+}
+const SET_LABEL = { schoolName: "School name", country: "Country code", academicYear: "Admission year", currentYear: "Current school year", currency: "Currency", schoolWhatsApp: "School WhatsApp", hrEmail: "HR email", formUrl: "Form web address", alertEmail: "Alert email", counsellors: "Staff list", sources: "Lead sources", classes: "Classes",
+  lostReasons: "Lost reasons", docsList: "Documents checklist", campaigns: "Campaigns", marketingSources: "Marketing sources", jobKeywords: "Job keywords", visitDays: "Visit days", visitSlots: "Visit times", slotCapacity: "Families per slot", seats: "Seats", targets: "Targets", swapDates: "Fix swapped Excel dates", blockPastFollowUp: "Block past follow-up dates",
+  expenseCats: "Expense categories", incomeCats: "Income categories", avgFee: "Average fee", stuckDays: "Stuck after days", reportRecipients: "Report emails", spend: "Advertising spend", stageProb: "Chance per stage", tpl: "WhatsApp message", voucher: "Vouchers", numMode: "voucher numbers", prefix: "number starts with", start: "continue from number", show: "print", titles: "heading" };
+const SET_LISTS = new Set(["sources", "classes", "lostReasons", "docsList", "campaigns", "marketingSources", "jobKeywords", "visitSlots", "expenseCats", "incomeCats"]);
+function settingsDiff(a, b){
+  const out = [], one = (k, x, y, path) => {
+    if (J(x) === J(y)) return;
+    if (isObj(x) || isObj(y)) { for (const s of new Set([...Object.keys(x || {}), ...Object.keys(y || {})])) one(s, (x || {})[s], (y || {})[s], [...path, SET_LABEL[s] || s]); return; }
+    const name = path.join(", "), arr = v => k === "visitDays" ? (v || []).map(d => DOW[d]) : Array.isArray(v) ? v.map(e => logText_([e])) : list(v);
+    if (Array.isArray(x) || Array.isArray(y) || SET_LISTS.has(k)) { const A = arr(x), B = arr(y), plus = B.filter(v => !A.includes(v)), minus = A.filter(v => !B.includes(v)); out.push(`${name}: ${[plus.length && "added " + plus.join(", "), minus.length && "removed " + minus.join(", ")].filter(Boolean).join("; ") || "order changed"}`); }
+    else out.push(typeof (y == null ? x : y) === "boolean" ? `${name}: ${y ? "on" : "off"}` : logStep_(name, logText_(x), logText_(y)));
+  };
+  for (const k of Object.keys(b)) if (!["roleRules", "roleLimits", "roleNotes"].includes(k)) one(k, a[k], b[k], [SET_LABEL[k] || k]);      // role changes have their own entries
+  return out;
+}
+function logSettings(){
+  if (!db.settingsLogged) return;
+  let was = {}; try { was = JSON.parse(db.settingsLogged); } catch(e){}
+  settingsDiff(was, db.settings).forEach(t => logAct("Settings changed", null, t));
+  db.settingsLogged = J(db.settings);
 }
 
 /* ---------- users, roles, activity ---------- */
 const role = () => (syncOn() && local.session && local.session.user.role) || "Admin";
-const can = p => !syncOn() || permsOf(role()).includes(p);
+const can = p => !syncOn() || hasPerm(role(), p);
 const meName = () => (syncOn() && local.session ? local.session.user.name : local.me) || "";
 // whose work to focus on: counsellors always see their own; others can pick a person ("Showing")
-const focusName = () => syncOn() && role() === "Counsellor" ? meName() : (local.me || "");
-function logAct(type, l, details){
-  const e = { id: uid(), at: new Date().toISOString(), user: meName(), type, leadId: l ? l.id : "", lead: l ? plainName(l) : "", details: details || "" };
+const focusName = () => syncOn() && ownWork(role()) ? meName() : (local.me || "");
+// perm = only people with this permission may read the entry (payments, salaries)
+function logAct(type, l, details, perm){
+  const e = { id: uid(), at: new Date().toISOString(), user: meName(), type, leadId: l ? l.id : "", lead: l ? plainName(l) : "", details: details || "" }; if (perm) e.perm = perm;
   db.activity.push(e);
-  if (db.activity.length > 3000) db.activity.splice(0, db.activity.length - 3000);
+  const keep = syncOn() ? 1000 : 20000;                      // without a shared sheet this is the only copy of the log
+  if (db.activity.length > keep) db.activity.splice(0, db.activity.length - keep);
   if (syncOn()) db.actQ.push(e);
 }
 
@@ -207,11 +265,11 @@ const plainName = l => l.name || kidNames(l) || "Unnamed";
 // campaigns set up in Settings first, then any other names typed on enquiries
 const campaignList = () => [...new Set([...list(db.settings.campaigns), ...db.leads.map(l => l.campaign).filter(Boolean)])];
 const sibTag = l => l.sibling === "Yes" ? ` <span class="tag sib" title="${esc(l.siblingInfo || "Has a brother or sister at the school")}">Sibling</span>` : "";
-const chip = st => `<span class="chip" style="color:${STAGE_COLOR[st]||"#64748b"};background:color-mix(in srgb, ${STAGE_COLOR[st]||"#64748b"} 14%, transparent)">${esc(st)}</span>`;
+const chip = st => `<span class="chip" style="color:color-mix(in srgb, ${STAGE_COLOR[st]||"#64748b"} 62%, var(--text));background:color-mix(in srgb, ${STAGE_COLOR[st]||"#64748b"} 14%, transparent)">${esc(st)}</span>`;
 function toast(msg){ const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2800); }
 function staff(){
   if (syncOn() && Array.isArray(db.users) && db.users.length)
-    return db.users.filter(u => u.active && ["Admin", "Manager", "Counsellor"].includes(u.role)).map(u => ({ name: u.name, phone: normPhone(u.phone), email: u.email || "" }));
+    return db.users.filter(u => u.active && takesLeads(u.role)).map(u => ({ name: u.name, phone: normPhone(u.phone), email: u.email || "" }));
   return String(db.settings.counsellors || "").split(/\n/).map(s => s.trim()).filter(Boolean).map(line => {
     const [name, phone, email] = line.split("|").map(x => (x || "").trim());
     return { name, phone: normPhone(phone), email: email || "" };
@@ -267,20 +325,21 @@ function maxRank(l){
   return r;
 }
 function firstContactDays(l){ const h = l.history.find(h => h.kind === "followup"); return h ? Math.max(0, daysBetween(l.date, h.date)) : null; }
-function scoreOf(l){
-  if (!isActive(l)) return null;
-  const t = todayISO();
-  let s = 10 + (RANK[l.stage] ?? 0) * 8;
+// why a family is Hot / Warm / Cold: [reason, points]
+function scoreParts(l){
+  const t = todayISO(), P = [["Open enquiry", 10]], add = (why, n) => { if (n) P.push([why, n]); };
+  add(`Stage: ${l.stage}`, (RANK[l.stage] ?? 0) * 8);
   const age = daysBetween(l.date, t);
-  if (age <= 3) s += 10; else if (age > 30) s -= 10;
-  if (l.history.some(h => h.kind === "followup" && h.outcome === "Answered" && daysBetween(h.date, t) <= 7)) s += 15;
-  s -= consecutiveNoAnswer(l) * 8;
-  if (l.stage === "Next Year") s -= 20;
-  if (l.children.length > 1) s += 5;
-  if (l.sibling === "Yes") s += 10;   // families with a child already here join far more often
-  if (l.visitDate && l.visitDate >= t) s += 10;
-  return s;
+  if (age <= 3) add("New in the last 3 days", 10); else if (age > 30) add("Enquired more than 30 days ago", -10);
+  if (l.history.some(h => h.kind === "followup" && h.outcome === "Answered" && daysBetween(h.date, t) <= 7)) add("Spoke to us in the last 7 days", 15);
+  const nr = consecutiveNoAnswer(l); add(`${nr} unanswered in a row`, -nr * 8);
+  if (l.stage === "Next Year") add("Waiting for next year", -20);
+  if (l.children.length > 1) add("More than one child", 5);
+  if (l.sibling === "Yes") add("Sibling already at the school", 10);   // these families join far more often
+  if (l.visitDate && l.visitDate >= t) add("Visit booked", 10);
+  return P;
 }
+const scoreOf = l => isActive(l) ? scoreParts(l).reduce((n, p) => n + p[1], 0) : null;
 const heatOf = l => { const s = scoreOf(l); return s == null ? "" : s >= 45 ? "Hot" : s >= 20 ? "Warm" : "Cold"; };
 const heatTag = l => { const h = heatOf(l); return h ? `<span class="heat ${h.toLowerCase()}" title="Lead score ${scoreOf(l)}">${h}</span>` : ""; };
 function slotLoad(date, time, exceptId){
@@ -324,71 +383,146 @@ async function api(action, payload = {}){
 }
 function setSync(status, msg){ syncState.status = status; syncState.msg = msg || ""; renderSyncBadge(); }
 function scheduleFlush(ms = 1200){ clearTimeout(syncState.timer); syncState.timer = setTimeout(flush, ms); }
-async function flush(){
+const nameOfId = id => { const l = db.leads.find(x => x.id === id); if (l) return plainName(l); const r = db.recs.find(x => x.id === id); return r ? r.name || r.who || r.cls || "" : ""; };
+const nameList = ids => { const n = [...new Set(ids.map(nameOfId).filter(Boolean))]; return n.slice(0, 3).join(", ") + (n.length > 3 ? ` and ${n.length - 3} more` : ""); };
+// someone else saved the same record first: put their change and ours together and send the result
+function joinConflict(arr, dirtyKey, theirs){
+  const x = arr.find(y => y.id === theirs.id); if (!x) return false;
+  let b = {}; try { b = JSON.parse(db.base[x.id] || "{}"); } catch(e){}
+  const mineAt = x.updatedAt; into(x, merge3(b, x, theirs)); x.updatedAt = later(mineAt > (theirs.updatedAt || "") ? mineAt : theirs.updatedAt);
+  known.set(x.id, J(theirs)); db.base[x.id] = J(theirs);
+  if (!db[dirtyKey].includes(x.id)) db[dirtyKey].push(x.id);
+  return true;
+}
+async function flush(force){
   if (!syncOn()) return;
   if (syncState.busy) return scheduleFlush(1500);
-  const ids = db.dirty.slice(), del = db.deletedQ.slice(), acts = db.actQ.slice();
+  const withSettings = !!db.settingsDirty && can("settings") && (force === true || Date.now() - (syncState.setAt || 0) > 3500);
+  if (withSettings) logSettings();
+  // big uploads go in portions; what is left follows right after
+  const ids = db.dirty.slice(0, 1500), del = db.deletedQ.slice(0, 3000), acts = db.actQ.slice(0, 2000);
   const leads = ids.map(id => db.leads.find(l => l.id === id)).filter(Boolean);
-  const sentAt = Object.fromEntries(leads.map(l => [l.id, l.updatedAt]));
-  const withSettings = !!db.settingsDirty && can("settings");
-  if (!leads.length && !del.length && !withSettings && !acts.length) return;
+  const sent = new Map(leads.map(l => [l.id, J(l)]));
+  // school records are only sent to a script that knows them; an older one would drop them silently
+  const recIds = db.schoolReady ? db.recDirty.slice(0, 1500) : [], recs = recIds.map(id => db.recs.find(r => r.id === id)).filter(Boolean), recDel = db.schoolReady ? db.recDel.slice() : [];
+  recs.forEach(r => sent.set(r.id, J(r)));
+  if (!recIds.length && !recDel.length && !ids.length && !del.length && !withSettings && !acts.length) { if (db.settingsDirty && can("settings")) scheduleFlush(2000); return; }
+  const base = {}; for (const id of sent.keys()) if (db.base[id]) try { base[id] = JSON.parse(db.base[id]).updatedAt; } catch(e){}
+  const setAt = db.settingsUpdatedAt || "", setJ = withSettings ? J(db.settings) : "", restored = db.restored.filter(id => sent.has(id));
+  const who = local.session.token;
   syncState.busy = true; setSync("busy");
+  let again = false;
   try {
-    const r = await api("save", { leads, deleted: del, activity: acts, settings: withSettings ? db.settings : null, settingsUpdatedAt: db.settingsUpdatedAt || "" });
-    db.dirty = db.dirty.filter(id => { const l = db.leads.find(x => x.id === id); return l && sentAt[id] !== undefined ? l.updatedAt !== sentAt[id] : !ids.includes(id); });
-    db.deletedQ = db.deletedQ.filter(id => !del.includes(id));
-    const sentActs = new Set(acts.map(a => a.id)); db.actQ = db.actQ.filter(a => !sentActs.has(a.id));
-    if (withSettings) db.settingsDirty = false;
-    if (!can("settings")) db.settingsDirty = false;
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch(e){}
+    const r = await api("save", { leads, deleted: del, recs, recsDeleted: recDel, activity: acts, base, restored, settings: withSettings ? db.settings : null, settingsUpdatedAt: setAt, settingsBase: db.settingsWas ? db.settingsWasAt || "" : "" });
+    if (!local.session || local.session.token !== who) return;               // someone else signed in while this was on its way
+    db.serverLogs = !!r.logs;
+    const at = j => j === undefined ? undefined : JSON.parse(j).updatedAt, bad = new Set([...(r.denied || []), ...(r.stale || []), ...(r.gone || []), ...(r.recsDenied || []), ...(r.recsStale || []), ...(r.recsGone || [])]);
+    const lostNames = nameList([...(r.gone || []), ...(r.recsGone || [])]);
+    const settle = (arr, dirtyKey, tried) => {
+      db[dirtyKey] = db[dirtyKey].filter(id => {
+        if (!tried.includes(id)) return true;
+        const x = arr.find(y => y.id === id), open = !!x && !bad.has(id) && x.updatedAt !== at(sent.get(id));      // changed again while it was being sent
+        if (!bad.has(id) && sent.has(id)) known.set(id, sent.get(id));
+        if (open) db.base[id] = sent.get(id); else delete db.base[id];
+        return open;
+      });
+    };
+    const oldBase = Object.assign({}, db.base);
+    settle(db.leads, "dirty", ids); settle(db.recs, "recDirty", recIds);
+    db.deletedQ = db.deletedQ.filter(id => !del.includes(id)); db.recDel = db.recDel.filter(id => !recDel.includes(id));
+    db.restored = db.restored.filter(id => !restored.includes(id));
+    const both = [...(r.conflicts || []).map(l => { const t = migrateLead(l); db.base[t.id] = oldBase[t.id]; return joinConflict(db.leads, "dirty", t) && t.id; }), ...(r.recConflicts || []).map(t => { db.base[t.id] = oldBase[t.id]; return joinConflict(db.recs, "recDirty", t) && t.id; })].filter(Boolean);
+    if (both.length) { again = true; toast(`${nameList(both)}: also changed by someone else. Both changes were kept.`); }
+    // refused, deleted by someone else, or an older script: the sheet's version comes back with the next download
+    const back = new Set([...(r.recsDenied || []), ...(r.recsStale || []), ...(r.recsGone || [])]);
+    const refused = [...(r.recsDenied || [])].map(id => { const x = recs.find(y => y.id === id); return `${x ? x.kind === "txn" ? `${TXN_LABEL[x.type]} ${plainC(cents(x.amount))} ${x.who || ""}`.trim() : x.name || x.who || x.cls || "Record" : "Delete a record"}: ${(r.why || {})[id] || "not allowed for your role"}`; });
+    db.recs = db.recs.filter(x => !back.has(x.id)); db.leads = db.leads.filter(x => !(r.gone || []).includes(x.id));
+    for (const [id, no] of Object.entries(r.receipts || {})) { const x = db.recs.find(y => y.id === id); if (x) { x.receiptNo = no; known.set(id, J(x)); } }
+    const gone = new Set(acts.map(a => a.id)); db.actQ = db.actQ.filter(a => !gone.has(a.id));
+    if (withSettings && r.settingsConflict) {
+      const theirs = mergeSettings(r.settingsConflict.value), had = db.settingsWas;
+      db.settings = had ? merge3(JSON.parse(had), db.settings, theirs) : theirs;
+      setSnap = J(theirs); db.settingsWas = setSnap; db.settingsWasAt = r.settingsConflict.updatedAt; db.settingsLogged = J(db.settings);
+      if (had) { db.settingsUpdatedAt = later(r.settingsConflict.updatedAt); again = true; } else { db.settingsUpdatedAt = r.settingsConflict.updatedAt; db.settingsDirty = false; }
+    } else if (withSettings) {
+      setSnap = setJ;
+      if ((db.settingsUpdatedAt || "") === setAt) { db.settingsDirty = false; db.settingsWas = ""; } else { db.settingsWas = setJ; db.settingsWasAt = setAt; }
+    }
+    if (!can("settings")) { db.settingsDirty = false; db.settingsWas = ""; }
+    persist();
     local.lastSync = new Date().toISOString(); saveLocal();
     setSync("ok");
-    if ((r.denied || []).length) toast(`${r.denied.length} change${r.denied.length === 1 ? " was" : "s were"} not allowed for your role and were undone`);
-    if ((r.stale || []).length) {   // someone else saved the same enquiry first: say so instead of silently reloading
-      const names = r.stale.map(id => { const l = db.leads.find(x => x.id === id); return l ? plainName(l) : ""; }).filter(Boolean);
-      toast(`${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}: changed by someone else at the same time – please check and redo your change`);
-    }
-    if ((r.stale || []).length || (r.denied || []).length) { syncState.busy = false; await pull(true); }
-  } catch(e){ if (e.code !== "AUTH") { setSync("error", e.message); scheduleFlush(30000); } }
+    { const c = dlg.open && dlg.querySelector("[data-txn]"); if (c && own(r.receipts, c.dataset.txn)) txnCard(c.dataset.txn); }      // the open payment now has its number, so it can be printed
+    if (refused.length) alert(`Not saved, because the shared sheet refused it:\n\n${refused.slice(0, 8).join("\n")}${refused.length > 8 ? `\n… and ${refused.length - 8} more` : ""}\n\nWhat you entered is written in the Activity log, so the Admin can enter it again if needed.`);
+    for (const [id, [no, why]] of Object.entries(r.renumbered || {})) alert(`The payment is saved, but the number ${no} ${why}. It now has the number ${(r.receipts || {})[id]}.`);
+    if ((r.denied || []).length) alert(`${r.denied.length} change${r.denied.length === 1 ? " was" : "s were"} not allowed for your role and ${r.denied.length === 1 ? "was" : "were"} undone${nameList(r.denied) ? `: ${nameList(r.denied)}` : ""}. The Activity log shows what was entered.`);
+    if (lostNames) toast(`${lostNames}: deleted by someone else. Your version is kept under Settings → Data → Deleted records.`);
+    if ((r.stale || []).length || (r.recsStale || []).length) toast("Someone else changed the same record first – please check and redo your change");
+    if (bad.size) { syncState.since = ""; pull.n = 0; syncState.busy = false; await pull(true); }
+    else if (both.length || recs.length) safeRender();                       // shows new receipt numbers
+    if (db.dirty.length || db.recDirty.length && db.schoolReady || db.deletedQ.length || db.actQ.length) again = true;
+  } catch(e){ if (e.code !== "AUTH") { setSync("error", e.message); scheduleFlush(30000); } return; }
   finally { syncState.busy = false; }
+  if (again) scheduleFlush(400); else if (db.settingsDirty && can("settings")) scheduleFlush(2000);
+}
+// waits until everything is sent (signing out, a new role); false when that is not possible now
+async function sendAll(){
+  for (let i = 0; i < 40 && unsent(); i++) { if (syncState.busy) await new Promise(r => setTimeout(r, 400)); else { await flush(true); if (syncState.status === "error") return false; } }
+  return !unsent();
 }
 async function pull(quiet){
   if (!syncOn() || syncState.busy) return;
+  const who = local.session.token;
   syncState.busy = true; setSync("busy");
   try {
     // only what changed since the last pull; a full download when the app opens and every 20th pull (~15 min)
     pull.n = (pull.n || 0) + 1;
     const since = pull.n % 20 === 1 ? "" : (syncState.since || "");
     const r = await api("list", since ? { since } : {});
+    if (!local.session || local.session.token !== who) return;
+    // a sheet that suddenly has nothing is a fault (cleared or restored by hand), not a reason to empty this device
+    if (!since && !(r.leads || []).length && !(r.recs || []).length && db.leads.length + db.recs.length > 20 && r.me && local.session.user.role === r.me.role && !confirm(`The shared Google Sheet came back empty, but this device still has ${db.leads.length} enquiries and ${db.recs.length} school records.\n\nCancel = keep them on this device and ask the Admin to check the Google Sheet (File → Version history can bring it back).\nOK = the sheet is right, remove them here too.`)) throw new Error("The shared sheet is empty. Nothing was removed from this device.");
     if (r.serverTime) syncState.since = r.serverTime;
-    for (const id of r.hidden || []) db.leads = db.leads.filter(l => l.id !== id || db.dirty.includes(id));
-    const dirty = new Set(db.dirty), map = new Map(db.leads.map(l => [l.id, l]));
-    const remoteIds = new Set();
+    db.serverLogs = !!r.logs;
+    const dirty = new Set(db.dirty), back = new Set(db.restored), map = new Map(db.leads.map(l => [l.id, l]));
+    for (const id of r.hidden || []) if (!dirty.has(id)) map.delete(id);
+    const remoteIds = new Set(), dead = new Set(db.deletedQ);
     let added = 0;
     for (const raw of r.leads || []) {
+      if (dead.has(raw.id)) continue;                                        // deleted here, not sent yet
       const rl = migrateLead(raw), loc = map.get(rl.id);
       remoteIds.add(rl.id);
+      if (dirty.has(rl.id) && loc) continue;                                 // our change is sent first; the script compares the two
+      known.set(rl.id, J(rl));
       if (!loc) { map.set(rl.id, rl); added++; }
-      else if (!dirty.has(rl.id) && (rl.updatedAt || "") > (loc.updatedAt || "")) map.set(rl.id, rl);
+      else if (rl.updatedAt !== loc.updatedAt) into(loc, rl);
     }
-    for (const id of r.deleted || []) map.delete(id);
+    for (const id of r.deleted || []) if (!dirty.has(id) && !back.has(id)) map.delete(id);
     // leads this user can no longer see (e.g. reassigned to another counsellor) are removed from this device
     if (r.scoped) for (const id of [...map.keys()]) if (!remoteIds.has(id) && !dirty.has(id)) map.delete(id);
     db.leads = [...map.values()];
-    if (Array.isArray(r.users)) db.users = r.users;
-    if (r.me && local.session) { local.session.user = r.me; saveLocal(); }
-    if (r.settings && (r.settingsUpdatedAt || "") > (db.settingsUpdatedAt || "") && !db.settingsDirty) {
-      db.settings = mergeSettings(r.settings); db.settingsUpdatedAt = r.settingsUpdatedAt;
+    db.schoolReady = !!r.school;
+    if (r.school) {
+      const mine = new Set(db.recDirty), goneQ = new Set(db.recDel), M = new Map(db.recs.map(x => [x.id, x])), got = new Set();
+      for (const x of r.recs || []) { got.add(x.id); if (mine.has(x.id) && M.has(x.id)) continue; known.set(x.id, J(x)); const loc = M.get(x.id); if (loc) into(loc, x); else M.set(x.id, x); }
+      for (const id of r.recsDeleted || []) if (!mine.has(id)) M.delete(id);
+      db.recs = [...M.values()].filter(x => !goneQ.has(x.id) && (since || got.has(x.id) || mine.has(x.id)));
     }
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch(e){}
+    if (Array.isArray(r.users)) db.users = r.users;
+    if (r.me && local.session) { if (r.me.role !== local.session.user.role) pull.n = 0; local.session.user = r.me; saveLocal(); }
+    if (r.settings && !db.settingsDirty && (r.settingsUpdatedAt || "") !== (db.settingsUpdatedAt || "")) {
+      if (J(r.settings.roleRules) !== J(db.settings.roleRules)) pull.n = 0;   // role rules changed: next time download everything
+      db.settings = mergeSettings(r.settings); db.settingsUpdatedAt = r.settingsUpdatedAt; setSnap = J(db.settings);
+    }
+    persist();
     local.lastSync = new Date().toISOString(); saveLocal();
     setSync("ok");
     if (added && !quiet && pull.done) { toast(`${added} new enquir${added === 1 ? "y" : "ies"} received`); notify(`${added} new admission enquir${added === 1 ? "y" : "ies"}`, "Open the tracker to follow up."); }
     pull.done = true;
     safeRender();
-  } catch(e){ if (e.code !== "AUTH") setSync("error", e.message); }
+  } catch(e){ if (e.code !== "AUTH") { setSync("error", e.message); } return; }
   finally { syncState.busy = false; }
-  if (db.dirty.length || db.deletedQ.length || db.actQ.length || (db.settingsDirty && can("settings"))) flush();
+  if (unsent()) flush();
 }
 function safeRender(){
   const a = document.activeElement;
@@ -400,9 +534,9 @@ function syncLabel(){
   if (!local.syncUrl) return `<span class="dot off"></span>This device only`;
   if (!syncOn()) return `<span class="dot err"></span>Signed out`;
   const t = local.lastSync ? new Date(local.lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-  const pend = db.dirty.length + db.deletedQ.length;
+  const pend = unsent();
   if (syncState.status === "busy") return `<span class="dot busy"></span>Syncing…`;
-  if (syncState.status === "error") return `<span class="dot err"></span>Offline · ${pend} unsent`;
+  if (syncState.status === "error") return `<span class="dot err"></span>${navigator.onLine === false ? "Offline" : "Not synced"} · ${pend} unsent`;
   return `<span class="dot ok"></span>Synced ${t}${pend ? ` · ${pend} pending` : ""}`;
 }
 function renderSyncBadge(){
@@ -413,17 +547,34 @@ function renderSyncBadge(){
 function startSession(r, username){
   // a different person signing in on this device must not see the previous person's cached data
   const sameUser = db.cacheUser === r.user.username;
-  if (!sameUser && db.cacheUser) { db.leads = []; db.dirty = []; db.deletedQ = []; db.activity = []; db.actQ = []; }
-  if (!db.cacheUser && db.leads.length && r.user.role !== "Counsellor") {
-    if (confirm(`Signed in. This device has ${db.leads.length} enquiries that were saved before the shared database was connected.\n\nUpload them to the shared Google Sheet now?\n\nOK = upload · Cancel = remove them from this device`)) {
-      db.leads.forEach(l => { if (!db.dirty.includes(l.id)) db.dirty.push(l.id); });
-      db.settingsDirty = r.user.role === "Admin";
-    } else { db.leads = []; db.dirty = []; }
-  } else if (!db.cacheUser) { db.leads = []; db.dirty = []; }
+  const empty = () => { db.leads = []; db.dirty = []; db.deletedQ = []; db.recs = []; db.recDirty = []; db.recDel = []; db.base = {}; db.restored = []; };
+  if (!sameUser && db.cacheUser) {
+    // the previous person's changes that were never sent wait here until they sign in again
+    if (db.dirty.length + db.deletedQ.length + db.recDirty.length + db.recDel.length + db.actQ.length || db.settingsDirty) {
+      const D = new Set([...db.dirty, ...db.recDirty]);
+      try { localStorage.setItem(`${KEY}.unsent.${db.cacheUser}`, J({ leads: db.leads.filter(l => D.has(l.id)), recs: db.recs.filter(x => D.has(x.id)), dirty: db.dirty, deletedQ: db.deletedQ, recDirty: db.recDirty, recDel: db.recDel, base: db.base, restored: db.restored, actQ: db.actQ,
+        set: db.settingsDirty ? { settings: db.settings, settingsUpdatedAt: db.settingsUpdatedAt, settingsWas: db.settingsWas, settingsWasAt: db.settingsWasAt, settingsLogged: db.settingsLogged } : null })); }
+      catch(e){ if (!confirm(`The person who used this device before (${db.cacheUser}) has changes that were never sent, and there is no room to keep them. Continue and lose them?`)) { api("logout").catch(() => {}); throw new Error(`Ask ${db.cacheUser} to sign in once so their changes are sent.`); } }
+    }
+    if (db.settingsDirty && db.settingsWas) db.settings = mergeSettings(JSON.parse(db.settingsWas));
+    empty(); db.activity = []; db.actQ = []; db.settingsDirty = false; db.settingsWas = "";
+  } else if (!db.cacheUser && (db.leads.length || db.recs.length)) {
+    if (ownWork(r.user.role) || !confirm(`Signed in. This device has ${db.leads.length} enquiries${db.recs.length ? ` and ${db.recs.length} school records (students, staff, money)` : ""} that were saved before the shared database was connected.\n\nUpload them to the shared Google Sheet now?\n\nOK = upload · Cancel = take them off this device (a backup file is downloaded first)`)) { backupFile("before-sign-in"); empty(); }
+    else { db.leads.forEach(l => { if (!db.dirty.includes(l.id)) db.dirty.push(l.id); }); db.recDirty = db.recs.map(x => x.id); db.settingsDirty = r.user.role === "Admin"; db.settingsWas = ""; }
+  } else if (!db.cacheUser) empty();
+  const k = `${KEY}.unsent.${r.user.username}`; let back = false;
+  try {      // work this person left unsent on this device
+    const p = JSON.parse(localStorage.getItem(k) || "null");
+    if (p) { for (const [a, q] of [["leads", "dirty"], ["recs", "recDirty"]]) { const have = new Set(db[a].map(x => x.id)); db[a].push(...p[a].filter(x => !have.has(x.id))); db[q] = [...new Set([...db[q], ...p[q]])]; }
+      for (const q of ["deletedQ", "recDel", "restored", "actQ"]) db[q].push(...(p[q] || [])); db.base = Object.assign({}, p.base, db.base);
+      if (p.set && !db.settingsDirty) Object.assign(db, p.set, { settingsDirty: true }); back = true; }
+  } catch(e){}
   db.cacheUser = r.user.username;
   syncState.since = ""; pull.n = 0;   // a new sign-in always starts with a full download
   local.session = { token: r.session, user: r.user };
+  learn();
   saveLocal(); save();
+  if (back && persist()) localStorage.removeItem(k);      // only once it is safely stored with the rest
   hideLogin();
   setSync("busy");
   pull(true).then(flush);
@@ -436,11 +587,16 @@ function onAuthLost(){
   showLogin("login", "Your session has ended. Please sign in again.");
 }
 async function logout(){
-  if (db.dirty.length || db.actQ.length) { try { await flush(); } catch(e){} }
-  if ((db.dirty.length || db.deletedQ.length) && !confirm("Some changes have not reached the shared sheet yet (no internet?). Sign out anyway and lose them?")) return;
+  if (Object.values(noteDraft).some(x => x.trim()) && !confirm("You typed a quick note that is not saved yet. Sign out without it?")) return;
+  noteDraft = {};
+  if (dlgDirty && !leaveDialog()) return;
+  if (!await sendAll() && unsent()) {
+    if (!confirm(`${unsent()} change${unsent() === 1 ? " has" : "s have"} not reached the shared sheet yet (no internet?).\n\nOK = sign out and take them off this device (a backup file with them is downloaded first)\nCancel = stay signed in, so they are sent when the internet is back`)) return;
+    backupFile("unsent");
+  }
   try { await api("logout"); } catch(e){}
   local.session = null; local.me = ""; saveLocal();
-  db.leads = []; db.dirty = []; db.deletedQ = []; db.activity = []; db.actQ = []; db.users = [];
+  db.leads = []; db.dirty = []; db.deletedQ = []; db.activity = []; db.actQ = []; db.users = []; db.recs = []; db.recDirty = []; db.recDel = []; db.schoolReady = undefined; db.base = {}; db.restored = []; db.settingsDirty = false; db.settingsWas = ""; known.clear();
   save(); closeDrawer(); closeDialog();
   showLogin("login", "You have signed out. Enquiry data has been removed from this device.");
 }
@@ -460,7 +616,7 @@ function showLogin(mode, msg){
   const school = esc(db.settings.schoolName);
   const field = (name, label, type = "text", extra = "") => `<label>${label}<input name="${name}" type="${type}" ${extra} required></label>`;
   box.innerHTML = `<form class="loginbox" id="loginform" autocomplete="on">
-    <svg width="48" height="48" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="96" fill="var(--accent)"/><path d="M256 112 96 192l160 80 160-80z" fill="#fff"/><path d="M160 236v76c0 28 43 56 96 56s96-28 96-56v-76l-96 48z" fill="#fff" opacity=".9"/></svg>
+    <img src="icon.svg" width="56" height="56" alt="">
     <h1>${school}</h1><p class="hint" style="margin-top:0">Admission Enquiry Tracker</p>
     ${msg ? `<div class="note">${esc(msg)}</div>` : ""}
     ${mode === "setup" ? `
@@ -610,7 +766,9 @@ function importRows(hdr, rows, swap){
     });
     const prev = phone && thisFile.get(phone);
     if (prev) {
-      lead.name = lead.name || prev.name; lead.location = lead.location || prev.location;
+      ["name", "location", "email", "campaign", "source", "transport", "academicYear", "assignedTo", "visitDate", "visitTime", "lostReason"].forEach(k => { if (!lead[k]) lead[k] = prev[k]; });
+      if (!isOpen(lead)) lead.visitDate = lead.visitDate || ""; else lead.lostReason = "";
+      lead.children = [...prev.children, ...lead.children.filter(k => !prev.children.some(c => normName(c.name) === normName(k.name) && c.cls === k.cls))];
       lead.notes = [prev.notes, lead.notes].filter(Boolean).join("; ");
       lead.history = [...prev.history, { id: uid(), at: new Date().toISOString(), date, kind: "note", note: `Repeat enquiry (earlier enquiry on ${fmtDate(prev.date)} was ${prev.stage})` }, ...history];
       db.leads = db.leads.filter(x => x !== prev);
@@ -635,7 +793,8 @@ function readWorkbook(file){
       const res = importRows(aoa[hi], aoa.slice(hi + 1), db.settings.swapDates);
       logAct("Imported from Excel", null, `${file.name}: ${res.added} added, ${res.merged} merged, ${res.dupes} already in system`);
       save(); render();
-      toast(`Imported ${res.added} · merged ${res.merged} repeats · skipped ${res.dupes} already in system`);
+      toast(`Imported ${res.added} · merged ${res.merged} repeats · skipped ${res.dupes} already in system${res.skipped ? ` · ${res.skipped} rows without name and phone` : ""}`);
+      if (wb.SheetNames.length > 1) alert(`Only the first sheet of this file (“${wb.SheetNames[0]}”) was imported. It has ${wb.SheetNames.length - 1} more: ${wb.SheetNames.slice(1, 6).join(", ")}.`);
     } catch(e){ alert("Import failed: " + e.message); }
   };
   r.readAsArrayBuffer(file);
@@ -646,21 +805,27 @@ function exportRows(leads){
     "Email": l.email, "Location": l.location, "Transport": l.transport, "Enquiry Type": l.type, "Academic Year": l.academicYear,
     "Source": l.source, "Campaign": l.campaign, "Sibling at school": l.sibling, "Sibling details": l.siblingInfo, "Stage": l.stage, "Lead Score": heatOf(l), "Lost Reason": l.lostReason,
     "Next Follow-up": l.nextFollowUp, "Visit Date": l.visitDate, "Visit Time": l.visitTime, "Assessment Date": l.assessmentDate,
-    "Documents": `${docList().filter(d => l.docs[d]).length}/${docList().length}`, "Fee Paid Date": l.feePaidDate, "Fee Amount": l.feeAmount,
+    "Documents": `${docList().filter(d => l.docs[d]).length}/${docList().length}`, "Fee Paid Date": l.feePaidDate, ...(can("leadFee") ? { "Fee Amount": l.feeAmount } : {}),
     "Assigned To": l.assignedTo, "Notes": l.notes, "Follow-ups Done": l.history.filter(h => h.kind === "followup").length,
     "Last Activity": (() => { const h = l.history[l.history.length - 1]; return h ? `${h.date}: ${[h.channel, h.outcome, h.note].filter(Boolean).join(" – ")}` : ""; })()
   }));
 }
-function download(name, blob){ const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
-function exportXLSX(){
-  if (typeof XLSX === "undefined") { exportCSV(); toast("Excel library unavailable offline – exported CSV instead"); return; }
-  const ws = XLSX.utils.json_to_sheet(exportRows()); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Enquiries");
-  XLSX.writeFile(wb, `admission-enquiries-${todayISO()}.xlsx`);
+// everything on this device in one file; it can be brought back in Settings → Data
+function backupFile(tag){
+  download(`enquiry-backup-${todayISO()}${tag ? "-" + tag : ""}.json`, new Blob([JSON.stringify({ savedAt: new Date().toISOString(), leads: db.leads, settings: db.settings, recs: db.recs, bin: db.bin, activity: syncOn() ? db.actQ : db.activity }, null, 1)], { type: "application/json" }));
+  local.lastBackup = todayISO(); saveLocal();
 }
-function exportCSV(){
-  const rows = exportRows(); if (!rows.length) return toast("Nothing to export");
+function download(name, blob){ const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+function exportXLSX(rows = exportRows()){
+  if (typeof XLSX === "undefined") { const n = exportCSV(rows); if (n) toast("Excel library unavailable offline – exported CSV instead"); return n; }
+  if (!rows.length) { toast("Nothing to export"); return 0; }
+  const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Enquiries");
+  XLSX.writeFile(wb, `admission-enquiries-${todayISO()}.xlsx`); return rows.length;
+}
+function exportCSV(rows = exportRows()){
+  if (!rows.length) { toast("Nothing to export"); return 0; }
   const cols = Object.keys(rows[0]); const q = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-  download(`admission-enquiries-${todayISO()}.csv`, new Blob(["﻿" + [cols.map(q).join(","), ...rows.map(r => cols.map(c => q(r[c])).join(","))].join("\r\n")], { type: "text/csv" }));
+  download(`admission-enquiries-${todayISO()}.csv`, new Blob(["﻿" + [cols.map(q).join(","), ...rows.map(r => cols.map(c => q(r[c])).join(","))].join("\r\n")], { type: "text/csv" })); return rows.length;
 }
 
 /* =====================================================================
@@ -711,9 +876,24 @@ function mergeLeads(keep, other){
   if (other.stage in RANK && RANK[other.stage] > (RANK[keep.stage] ?? -1)) changeStage(keep, other.stage, { silent: true });
   if (isActive(keep) && other.nextFollowUp && (!keep.nextFollowUp || other.nextFollowUp < keep.nextFollowUp) && other.nextFollowUp >= t) keep.nextFollowUp = other.nextFollowUp;
   logAct("Enquiries merged", keep, `${plainName(other)} · ${fmtPhone(other.phone)}`);
-  touch(keep);
-  db.leads = db.leads.filter(x => x.id !== other.id); db.dirty = db.dirty.filter(x => x !== other.id); db.deletedQ.push(other.id);
+  if (can("stuEdit")) recsOf("student").filter(s => s.leadId === other.id).forEach(s => saveRec(Object.assign({}, s, { leadId: keep.id })));
+  touch(keep); dropLead(other);
   save();
+}
+// a family that is already in the list enquires again: fill in what was empty, and write down whatever is different
+const REPEAT_FIELDS = { name: "Name", email: "Email", location: "Area", academicYear: "Year", source: "Source", campaign: "Campaign", transport: "Transport", sibling: "Sibling", siblingInfo: "Sibling details", assignedTo: "Assigned to", visitDate: "Visit date", visitTime: "Visit time", type: "About" };
+function repeatEnquiry(dup, data, how){
+  const cls = (data.children || []).map(k => k.cls).filter(Boolean).join(", "), other = [];
+  for (const [f, label] of Object.entries(REPEAT_FIELDS)) {
+    const v = data[f]; if (!v) continue;
+    if (!dup[f]) dup[f] = v; else if (String(dup[f]).toLowerCase() !== String(v).toLowerCase() && !(f === "type" && v === "Admission")) other.push(`${label}: ${v}`);
+  }
+  logAct("Repeat enquiry", dup, [cls, how, ...other].filter(Boolean).join(" · "));
+  dup.history.push({ id: uid(), at: new Date().toISOString(), date: data.date || todayISO(), kind: "note", by: meName(), note: [`Repeat enquiry${how ? ` (${how})` : ""}${cls ? ` for ${cls}` : ""}${data.notes ? ": " + data.notes : ""}`, ...other].join(" · ") });
+  (data.children || []).forEach(k => { if (!dup.children.some(c => c.cls === k.cls && (c.name || "") === (k.name || ""))) dup.children.push(k); });
+  if (!isOpen(dup) && dup.stage !== "Admitted") changeStage(dup, "New", { silent: true });
+  if (dup.type === "Admission" && dup.stage !== "Admitted") dup.nextFollowUp = todayISO();
+  touch(dup);
 }
 const reminded = l => !!l.visitDate && l.visitReminded === l.visitDate;
 function myLists(name){
@@ -747,7 +927,7 @@ function dailyText(name){
    RENDERING
    ===================================================================== */
 function renderBadges(){
-  document.body.classList.toggle("readonly", !can("edit"));
+  document.body.classList.toggle("readonly", !can("edit")); document.body.classList.toggle("noadd", !can("leadAdd"));
   const ts = $("#theme-slot"); if (ts && !ts.firstChild) ts.innerHTML = themeSelect();
   const t = todayISO();
   const due = db.leads.filter(l => isActive(l) && l.nextFollowUp && l.nextFollowUp <= t).length;
@@ -756,25 +936,29 @@ function renderBadges(){
   document.querySelectorAll("[data-perm]").forEach(b => { b.style.display = can(b.dataset.perm) ? "" : "none"; });
   const who = $("#who");
   if (who) who.innerHTML = syncOn() ? `<b>${esc(meName())}</b> · ${esc(role())}<br><a href="#" data-act="logout">Sign out</a>` : "";
-  const meWrap = $("#me-wrap"); if (meWrap) meWrap.style.display = syncOn() && role() === "Counsellor" ? "none" : "";
+  const meWrap = $("#me-wrap"); if (meWrap) meWrap.style.display = syncOn() && (ownWork(role()) || !can("anyLeads")) ? "none" : "";
   setB("#b-all", db.leads.length);
   setB("#b-vis", db.leads.filter(l => l.stage === "Visit Scheduled" && l.visitDate >= t).length);
   setB("#b-job", db.leads.filter(l => l.type !== "Admission" && isOpen(l)).length);
-  $("#brand").innerHTML = `${esc(db.settings.schoolName)}<small>Admission enquiries</small>`;
+  $("#brand").innerHTML = `${esc(db.settings.schoolName)}<small>Admissions &amp; school</small>`;
   const me = $("#me");
   if (me) me.innerHTML = `<option value="">${syncOn() ? "Everyone" : "Everyone"}</option>` + staffNames().map(n => `<option ${n === local.me ? "selected" : ""}>${esc(n)}</option>`).join("");
   renderSyncBadge();
 }
-const VIEW_PERM = { reports: "reports", activity: "activity", followups: "followups", calendar: "visits", seats: "seats", jobs: "jobs" };
+const VIEW_PERM = { reports: "reports", activity: "activity", followups: "followups", calendar: "visits", seats: "seats", jobs: "jobs", students: "students", staff: "teachers", money: "money" };
+const noLeads = () => !can("anyLeads");   // e.g. accountants work without the enquiry pages
 function render(){
   if (VIEW_PERM[ui.view] && !can(VIEW_PERM[ui.view])) ui.view = "dashboard";
+  if (noLeads() && ["dashboard", "leads"].includes(ui.view)) ui.view = can("money") ? "money" : can("students") ? "students" : can("teachers") ? "staff" : can("activity") ? "activity" : "settings";
+  document.body.classList.toggle("noleads", noLeads());
   document.querySelectorAll(".nav button[data-view], .tabbar button[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === ui.view));
-  const tm = $("#tab-more"); if (tm) tm.classList.toggle("active", ["seats","reports","jobs","settings","activity"].includes(ui.view));
+  const tm = $("#tab-more"); if (tm) tm.classList.toggle("active", ["seats","reports","jobs","settings","activity","students","staff","money"].includes(ui.view));
+  if (sel.size) { const have = new Set(db.leads.map(l => l.id)); sel = new Set([...sel].filter(id => have.has(id))); }
   renderBadges();
   const v = { dashboard: renderDashboard, followups: renderFollowups, leads: renderLeads, calendar: renderCalendar, seats: renderSeats,
-    reports: renderReports, jobs: renderJobs, settings: renderSettings, activity: renderActivity }[ui.view] || renderDashboard;
+    reports: renderReports, jobs: renderJobs, settings: renderSettings, activity: renderActivity, students: renderStudents, staff: renderStaff, money: renderMoney }[ui.view] || renderDashboard;
   $("#main").innerHTML = v();
-  if (ui.view === "settings") drawQR();
+  if (ui.view === "settings") { drawQR(); drawVoucherSample(); }
   if (drawerId) renderDrawer();
   saveUI();
 }
@@ -807,32 +991,33 @@ function renderDashboard(){
   const k = (l, v, act, cls = "") => `<div class="card kpi ${cls}" ${act}><div class="l">${l}</div><div class="v">${v}</div></div>`;
   const days = []; for (let i = 13; i >= 0; i--) days.push(addDays(t, -i));
   const dc = days.map(d => db.leads.filter(l => l.date === d).length); const dmax = Math.max(1, ...dc);
-  const rangeSel = `<select style="width:auto" data-ui="range">${[["all","All time"],["month","This month"],["7","Last 7 days"],["30","Last 30 days"]].map(([v, l]) => `<option value="${v}" ${ui.range === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  const rangeSel = `<select style="width:auto" data-ui="range" aria-label="Period">${[["all","All time"],["month","This month"],["7","Last 7 days"],["30","Last 30 days"]].map(([v, l]) => `<option value="${v}" ${ui.range === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const M = myLists(focusName());
-  return topbar("Dashboard", rangeSel) + `
+  const old = !syncOn() && db.leads.length > 20 && (!local.lastBackup || local.lastBackup < addDays(t, -7));
+  return topbar("Dashboard", rangeSel) + (old ? `<div class="warnbox" style="margin-bottom:14px"><b>Only this browser has your data.</b> ${local.lastBackup ? `The last backup is from ${fmtDate(local.lastBackup)}.` : "There is no backup yet."} <button class="btn sm" data-act="backup">Download backup</button></div>` : "") + `
   <div class="card myday">
     <div><h2>${focusName() ? `${esc(focusName())}'s day` : "Today"} · ${fmtDate(t)}</h2>
       <div class="mdstats">
-        <span data-act="nav" data-view="followups"><b class="${M.overdue.length ? "due-over" : ""}">${M.overdue.length}</b> overdue</span>
-        <span data-act="nav" data-view="followups"><b>${M.today.length}</b> due today</span>
-        <span data-act="nav" data-view="calendar"><b>${M.visitsToday.length}</b> visits today</span>
-        <span data-act="nav" data-view="calendar"><b>${M.visitsTomorrow.length}</b> visits tomorrow</span>
-        <span data-act="goto" data-f='{"heat":"Hot","status":"Open","type":"Admission"}'><b>${M.hot.length}</b> hot leads</span>
-        ${M.toSchedule.length ? `<span data-act="nav" data-view="followups"><b>${M.toSchedule.length}</b> to schedule</span>` : ""}
+        <button type="button" data-act="nav" data-view="followups" data-fu="overdue"><b class="${M.overdue.length ? "due-over" : ""}">${M.overdue.length}</b> overdue</button>
+        <button type="button" data-act="nav" data-view="followups" data-fu="today"><b>${M.today.length}</b> due today</button>
+        <button type="button" data-act="nav" data-view="calendar"><b>${M.visitsToday.length}</b> visits today</button>
+        <button type="button" data-act="nav" data-view="calendar"><b>${M.visitsTomorrow.length}</b> visits tomorrow</button>
+        <button type="button" data-act="goto" data-f='{"heat":"Hot","status":"Open","type":"Admission"}'><b>${M.hot.length}</b> hot leads</button>
+        ${M.toSchedule.length ? `<button type="button" data-act="nav" data-view="followups" data-fu="unscheduled"><b>${M.toSchedule.length}</b> to schedule</button>` : ""}
       </div></div>
     <div class="acts"><button class="btn" data-act="daily-lists">Send daily lists</button>${"Notification" in window && Notification.permission !== "granted" ? `<button class="btn" data-act="notif">Turn on reminders</button>` : ""}</div>
   </div>
   ${(() => { const due = M.visitsTomorrow.filter(l => !reminded(l)); return due.length && can("edit") && new Date().getHours() >= 12 ? `<div class="warnbox" style="margin:10px 0">${due.length} famil${due.length === 1 ? "y visiting tomorrow has" : "ies visiting tomorrow have"} not had a reminder yet. ${due.length > 1 ? `<a href="#" data-act="bulk-ids" data-tpl="Visit reminder" data-ids="${due.map(l => l.id).join(",")}">Remind them now</a>` : `<a href="#" data-act="wa" data-id="${due[0].id}" data-tpl="Visit reminder">Send the reminder</a>`}</div>` : ""; })()}
   ${unassigned && staffNames().length > 1 ? `<div class="warnbox" style="margin:10px 0">${unassigned} open leads are not assigned to anyone. <a href="#" data-act="goto" data-f='{"owner":"__none","status":"Open","type":"Admission"}'>Assign them</a></div>` : ""}
-  <div class="grid kpis" style="margin-top:14px">
-    ${k("Total enquiries", L.length, `data-act="goto" data-f='{"type":"All","status":"All"}'`)}
-    ${k("Admission leads", adm.length, `data-act="goto" data-f='{"type":"Admission","status":"All"}'`)}
-    ${k("Open admission leads", open.length, `data-act="goto" data-f='{"type":"Admission","status":"Open"}'`)}
-    ${k("Follow-ups overdue", overdue, `data-act="nav" data-view="followups"`, overdue ? "alert" : "")}
-    ${k("Follow-ups today", today, `data-act="nav" data-view="followups"`)}
+  ${/* without a chosen person these three repeat the Today panel */ ""}<div class="grid kpis" style="margin-top:14px">
+    ${k("Total enquiries", L.length, `data-act="goto" data-period data-f='{"type":"All","status":"All"}'`)}
+    ${k("Admission leads", adm.length, `data-act="goto" data-period data-f='{"type":"Admission","status":"Valid"}'`)}
+    ${k("Open admission leads", open.length, `data-act="goto" data-period data-f='{"type":"Admission","status":"Open"}'`)}
+    ${focusName() ? k("Follow-ups overdue", overdue, `data-act="nav" data-view="followups"`, overdue ? "alert" : "")
+      + k("Follow-ups today", today, `data-act="nav" data-view="followups"`)
+      + k("Hot leads", hot.length, `data-act="goto" data-f='{"heat":"Hot","status":"Open","type":"Admission"}'`) : ""}
     ${k("Upcoming visits", visits, `data-act="nav" data-view="calendar"`)}
-    ${k("Hot leads", hot.length, `data-act="goto" data-f='{"heat":"Hot","status":"Open","type":"Admission"}'`)}
-    ${k("Admitted", admitted + `<span class="muted" style="font-size:13px;font-weight:500"> · ${pct(admitted, adm.length)}</span>`, `data-act="goto" data-f='{"stage":"Admitted","status":"All","type":"All"}'`)}
+    ${k("Admitted", admitted + `<span class="muted" style="font-size:13px;font-weight:500"> · ${pct(admitted, adm.length)}</span>`, `data-act="goto" data-period data-f='{"stage":"Admitted","status":"All","type":"Admission"}'`)}
     ${k("Job / other enquiries", L.filter(l => l.type !== "Admission").length, `data-act="nav" data-view="jobs"`)}
   </div>
   <div class="grid two" style="margin-top:14px">
@@ -845,7 +1030,82 @@ function renderDashboard(){
     <div class="card"><h2>Class demand (admission leads)</h2>${bars(countBy(adm, l => l.children.map(c => c.cls)))}</div>
     ${can("seats") ? `<div class="card"><h2>Admission target${seatYear() !== "__all" ? ` · ${esc(seatYear())}` : ""}</h2>${targetCard()}</div>` : ""}
     ${can("seats") ? `<div class="card"><h2>Seats filled</h2>${seatMini()}</div>` : ""}
-  </div>`;
+  </div>
+  ${schoolTiles()}`;
+}
+
+/* ----- shared by Follow-ups, All enquiries and Reports: section tabs and the filter bar.
+   Filter values live in ui under a prefix per page: "" enquiries, "fu_" follow-ups, "rf_" reports. ----- */
+const NOT_SET = "__none";
+const allClasses = () => [...new Set([...list(db.settings.classes), ...db.leads.flatMap(l => l.children.map(c => c.cls)).filter(Boolean)])];
+const allSources = () => [...new Set([...list(db.settings.sources), ...db.leads.map(l => l.source).filter(Boolean)])];
+const allYears = () => [...new Set([db.settings.academicYear, ...db.leads.map(l => l.academicYear)].filter(Boolean))].sort();
+const same = arr => arr.map(v => [v, v]);
+const lastContact = l => { for (let i = l.history.length - 1; i >= 0; i--) if (l.history[i].kind === "followup") return l.history[i].date; return ""; };
+// the filters offered: key → [label, choices]; the first choice is always "no filter"
+function filterDef(key){
+  const none = label => [[NOT_SET, label]];
+  return {
+    status: ["Status", [["All", "Open + closed"], ["Open", "Open only"], ["Closed", "Closed only"], ["Valid", "Without invalid numbers"]]],
+    type: ["Type", [["All", "All types"], ["Admission", "Admission"], ["Job", "Job enquiry"], ["Other", "Other"]]],
+    stage: ["Stage", [["", "All stages"], ...same(STAGE_NAMES)]],
+    cls: ["Class", [["", "All classes"], ...same(allClasses()), ...none("Class not given")]],
+    source: ["Source", [["", "All sources"], ...same(allSources()), ...none("Source not given")]],
+    owner: ["Counsellor", [["", "Anyone"], ...same(staffNames()), ...none("Unassigned")]],
+    heat: ["Lead score", [["", "Any score"], ...same(["Hot", "Warm", "Cold"])]],
+    sib: ["Family", [["", "Any family"], ["Yes", "Sibling at school"]]],
+    campaign: ["Campaign", [["", "All campaigns"], ...same(campaignList()), ...none("No campaign")]],
+    acYear: ["Academic year", [["", "All academic years"], ...same(allYears()), ...none("Year not given")]],
+    transport: ["Transport", [["", "Transport: any"], ["Yes", "Needs transport"], ["No", "No transport"], ...none("Transport not asked")]],
+    due: ["Next follow-up", [["", "Any follow-up date"], ["overdue", "Overdue"], ["today", "Due today"], ["week", "Next 7 days"], [NOT_SET, "Not scheduled"]]],
+    contact: ["Last contact", [["", "Any last contact"], ["never", "Never contacted"], ["3", "No contact for 3+ days"], ["7", "No contact for 7+ days"], ["14", "No contact for 14+ days"]]],
+    visit: ["School visit", [["", "Any visit status"], ["booked", "Visit booked"], ["done", "Has visited"], [NOT_SET, "No visit yet"]]],
+    from: ["Enquired from", "date"], to: ["Enquired to", "date"]
+  }[key];
+}
+const FILTER_KEYS = ["q", "status", "type", "stage", "cls", "source", "owner", "heat", "sib", "campaign", "acYear", "transport", "due", "contact", "visit", "from", "to"];
+const filterOn = (pre, k) => !!ui[pre + k] && ui[pre + k] !== "All" && !(k === "owner" && !can("viewAll"));
+function matchesFilters(l, pre){
+  const t = todayISO(), v = k => filterOn(pre, k) ? ui[pre + k] : "";
+  const eq = (k, val) => !v(k) || (v(k) === NOT_SET ? !val : val === v(k));
+  const due = v("due"), contact = v("contact"), visit = v("visit"), q = (ui[pre + "q"] || "").trim().toLowerCase(), qd = q.replace(/\D/g, "");
+  if (v("status") && (v("status") === "Valid" ? l.stage === "Invalid" : isOpen(l) !== (v("status") === "Open"))) return false;
+  if (!eq("type", l.type) || !eq("stage", l.stage) || !eq("source", l.source) || !eq("owner", l.assignedTo) || !eq("campaign", l.campaign) ||
+      !eq("acYear", l.academicYear) || !eq("transport", l.transport) || !eq("sib", l.sibling)) return false;
+  if (v("heat") && heatOf(l) !== v("heat")) return false;
+  if (v("cls") && (v("cls") === NOT_SET ? classesOf(l) : !l.children.some(c => c.cls === v("cls")))) return false;
+  if (v("from") && l.date < v("from") || v("to") && l.date > v("to")) return false;
+  if (due) {
+    const d = l.nextFollowUp;
+    if (!isActive(l) || !(due === NOT_SET ? !d : d && (due === "overdue" ? d < t : due === "today" ? d === t : d > t && d <= addDays(t, 7)))) return false;
+  }
+  if (contact) { const c = lastContact(l); if (contact === "never" ? c : daysBetween(c || l.date, t) < +contact) return false; }
+  if (visit) {
+    const done = maxRank(l) >= 4;
+    if (visit === "done" ? !done : visit === "booked" ? l.stage !== "Visit Scheduled" : done || l.stage === "Visit Scheduled") return false;
+  }
+  return !q || [l.name, kidNames(l), classesOf(l), l.location, l.notes, l.source, l.campaign, l.assignedTo, l.email].join(" ").toLowerCase().includes(q) || (qd.length >= 3 && (l.phone || "").includes(qd));
+}
+const filterText = (pre, k) => { const [label, ch] = filterDef(k), v = ui[pre + k]; return `${label}: ${ch === "date" ? fmtDate(v) : (ch.find(c => c[0] === v) || [, v])[1]}`; };
+const clearFilters = (pre, keys) => keys.forEach(k => { ui[pre + k] = k === "status" || k === "type" ? "All" : ""; });
+// main = always visible on a computer, more = behind the "More filters" button (phones put everything behind it)
+function filterBar(pre, main, more, o = {}){
+  const field = (k, cls) => { const [label, ch] = filterDef(k), v = ui[pre + k] || (ch[0] || [""])[0];
+    return ch === "date" ? `<label class="fdate ${cls}">${label}<input type="date" data-ui="${pre + k}" value="${esc(ui[pre + k] || "")}"></label>`
+      : `<select class="${cls}" data-ui="${pre + k}" aria-label="${label}">${ch.map(([a, b]) => `<option value="${esc(a)}" ${a === v ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>`; };
+  const on = [...main, ...more].filter(k => filterOn(pre, k)), hidden = (isMobile() ? on : on.filter(k => more.includes(k))).length;
+  const keys = [...main, ...more, ...(o.search ? ["q"] : [])];
+  return `<div class="filters fb noprint ${ui.filtersOpen ? "open" : ""}">
+    ${o.search ? `<input class="q" type="search" placeholder="${o.search}" value="${esc(ui[pre + "q"] || "")}" data-ui="${pre}q" aria-label="Search">` : ""}
+    ${main.map(k => field(k, "")).join("")}${o.sort ? `<select data-ui="${pre}sort" aria-label="Order">${o.sort.map(([a, b]) => `<option value="${a}" ${(ui[pre + "sort"] || o.sort[0][0]) === a ? "selected" : ""}>${b}</option>`).join("")}</select>` : ""}
+    ${more.map(k => field(k, "more")).join("")}
+    <button class="btn ftoggle" data-act="toggle-filters" aria-expanded="${!!ui.filtersOpen}">${ui.filtersOpen ? "Fewer filters" : isMobile() ? "Filters" : "More filters"}${hidden && !ui.filtersOpen ? ` (${hidden})` : ""}</button></div>
+  ${on.length || (o.search && ui[pre + "q"]) ? `<div class="fchips noprint">${on.map(k => `<button class="fchip" data-act="filter-clear" data-pre="${pre}" data-keys="${k}" aria-label="Remove filter ${esc(filterText(pre, k))}">${esc(filterText(pre, k))} <span aria-hidden="true">×</span></button>`).join("")}<button class="btn sm" data-act="filter-clear" data-pre="${pre}" data-keys="${keys.join(",")}">Clear all</button></div>` : ""}`;
+}
+// sub-headings with counts; a drop-down on phones, like Settings
+function sectionTabs(key, tabs, cur){
+  if (isMobile()) return `<label class="flabel setpick noprint">Section<select data-ui="${key}">${tabs.map(([k, l, n]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${l}${n == null ? "" : ` (${n})`}</option>`).join("")}</select></label>`;
+  return `<nav class="sectabs noprint" aria-label="Sections">${tabs.map(([k, l, n]) => `<button type="button" data-act="section" data-k="${key}" data-v="${k}" ${k === cur ? 'aria-current="page"' : ""}>${l}${n == null ? "" : `<span class="cnt">${n}</span>`}</button>`).join("")}</nav>`;
 }
 
 /* ----- cards / follow-ups ----- */
@@ -855,73 +1115,65 @@ function leadCard(l, extra = ""){
   const call = l.phone ? `<a class="btn sm" href="tel:+${l.phone}" data-act="call" data-id="${l.id}">Call</a>` : "";
   return `<div class="lc">
     <div class="h"><div class="who">${avatar(l)}<div style="min-width:0"><div class="nm" data-act="open" data-id="${l.id}">${heatTag(l)} ${displayName(l)}${sibTag(l)}</div>
-      <div class="meta">${esc(fmtPhone(l.phone) || l.phoneRaw)}${classesOf(l) ? ` · ${esc(classesOf(l))}` : ""}${l.location ? ` · ${esc(l.location)}` : ""}${l.transport === "Yes" ? ` · 🚌` : ""}${l.assignedTo ? ` · ${esc(l.assignedTo)}` : ""}</div></div></div>${chip(l.stage)}</div>
+      <div class="meta">${esc(fmtPhone(l.phone) || l.phoneRaw)}${classesOf(l) ? ` · ${esc(classesOf(l))}` : ""}${l.location ? ` · ${esc(l.location)}` : ""}${l.transport === "Yes" ? ` · needs bus` : ""}${l.assignedTo ? ` · ${esc(l.assignedTo)}` : ""}</div></div></div>${chip(l.stage)}</div>
     <div class="meta">${isActive(l) ? "Follow-up: " : ""}${followLabel(l)}${l.visitDate ? ` · Visit: <b>${fmtDate(l.visitDate)}${l.visitTime ? " " + esc(l.visitTime) : ""}</b>` : ""} · Enquired ${fmtDate(l.date)}</div>
     ${last ? `<div class="last"><span class="muted">${fmtDate(last.date)}:</span> ${esc([last.channel, last.outcome].filter(Boolean).join(" · "))}${last.note ? ` — ${esc(last.note)}` : ""}</div>` : ""}
     <div class="acts">${call}${wa}<button class="btn sm primary" data-act="log" data-id="${l.id}">Log follow-up</button>${extra}${isOpen(l) && l.type === "Admission" ? `<button class="btn sm" data-act="snooze" data-id="${l.id}" title="Move follow-up to tomorrow">+1 day</button>` : ""}</div>
   </div>`;
 }
 function renderFollowups(){
-  const t = todayISO(), wk = addDays(t, 7);
-  const open = db.leads.filter(l => isActive(l) && owns(l, focusName())).sort((a, b) => (a.nextFollowUp || "9").localeCompare(b.nextFollowUp || "9") || (scoreOf(b) - scoreOf(a)));
-  const sec = (title, arr, extra, hint) => `<h3>${title} <span class="badge soft">${arr.length}</span>${arr.length > 1 ? `<button class="btn sm" data-act="bulk-ids" data-ids="${arr.map(l => l.id).join(",")}">WhatsApp all</button>` : ""}</h3>${hint && arr.length ? `<p class="hint" style="margin:-4px 0 8px">${hint}</p>` : ""}${arr.length ? `<div class="lcards">${arr.map(l => leadCard(l, extra ? extra(l) : "")).join("")}</div>` : `<div class="empty">Nothing here 🎉</div>`}`;
-  const resched = l => `<span class="resched">${RESCHED.filter(r => r[0] !== "1").map(([d, lab]) => `<button class="btn sm" data-act="resched" data-days="${d}" data-id="${l.id}">${lab}</button>`).join("")}</span>`;
-  const pick = l => `<span class="resched">${RESCHED.filter(r => r[0] !== "none").map(([d, lab]) => `<button class="btn sm" data-act="resched" data-days="${d}" data-id="${l.id}">${lab}</button>`).join("")}</span>`;
-  const toSchedule = open.filter(l => !l.nextFollowUp);
-  return topbar(`Follow-ups${focusName() ? ` · ${esc(focusName())}` : ""}`) +
-    sec("Overdue", open.filter(l => l.nextFollowUp && l.nextFollowUp < t), resched, "Reschedule with one tap, or log the call to set the next date.") +
-    sec("Due today", open.filter(l => l.nextFollowUp === t)) +
-    (toSchedule.length ? sec("To schedule", toSchedule, pick, "Open enquiries marked “Not scheduled”. They never count as overdue – pick a date when you're ready.") : "") +
-    sec("Next 7 days", open.filter(l => l.nextFollowUp > t && l.nextFollowUp <= wk)) +
-    sec("Later", open.filter(l => l.nextFollowUp > wk));
+  const t = todayISO(), wk = addDays(t, 7), focus = focusName();
+  const mine = db.leads.filter(l => isActive(l) && owns(l, focus));
+  const age = l => lastContact(l) || l.date;
+  const order = { score: (a, b) => (scoreOf(b) ?? -999) - (scoreOf(a) ?? -999), newest: (a, b) => b.date.localeCompare(a.date), quiet: (a, b) => age(a).localeCompare(age(b)) }[ui.fu_sort]
+    || ((a, b) => (a.nextFollowUp || "9").localeCompare(b.nextFollowUp || "9") || (scoreOf(b) - scoreOf(a)));
+  const open = mine.filter(l => matchesFilters(l, "fu_")).sort(order);
+  const btns = skip => l => `<span class="resched">${RESCHED.filter(r => r[0] !== skip).map(([d, lab]) => `<button class="btn sm" data-act="resched" data-days="${d}" data-id="${l.id}">${lab}</button>`).join("")}</span>`;
+  const S = [
+    ["overdue", "Overdue", open.filter(l => l.nextFollowUp && l.nextFollowUp < t), "Reschedule with one tap, or log the call to set the next date.", btns("1")],
+    ["today", "Due today", open.filter(l => l.nextFollowUp === t)],
+    ["unscheduled", "To schedule", open.filter(l => !l.nextFollowUp), "Open enquiries marked “Not scheduled”. They never count as overdue – pick a date when you're ready.", btns("none")],
+    ["week", "Next 7 days", open.filter(l => l.nextFollowUp > t && l.nextFollowUp <= wk)],
+    ["later", "Later", open.filter(l => l.nextFollowUp > wk)]
+  ];
+  // nothing chosen yet: open the most urgent section that has someone in it
+  const [cur, title, arr, hint, extra] = S.find(s => s[0] === ui.fuTab) || S.find(s => s[2].length) || S[1];
+  return topbar(`Follow-ups${focus ? ` · ${esc(focus)}` : ""}`) +
+    sectionTabs("fuTab", S.map(s => [s[0], s[1], s[2].length]), cur) +
+    filterBar("fu_", ["cls", "stage", ...(focus || !can("viewAll") ? [] : ["owner"]), "contact"], ["heat", "source", "campaign", "acYear", "visit", "transport", "sib", "from", "to"],
+      { search: "Search name, phone, area, notes…", sort: [["", "Most overdue first"], ["score", "Highest lead score"], ["quiet", "Longest without contact"], ["newest", "Newest enquiry"]] }) +
+    `<h3>${title} <span class="badge soft">${arr.length}</span>${arr.length > 1 ? `<button class="btn sm" data-act="bulk-ids" data-ids="${arr.map(l => l.id).join(",")}">WhatsApp all</button>` : ""}</h3>
+    ${open.length < mine.length ? `<p class="hint">Filters are hiding ${mine.length - open.length} of ${mine.length} open follow-ups.</p>` : ""}
+    ${hint && arr.length ? `<p class="hint">${hint}</p>` : ""}
+    ${arr.length ? `<div class="lcards">${arr.map(l => leadCard(l, extra ? extra(l) : "")).join("")}</div>` : `<div class="empty">${open.length < mine.length ? "No one here matches these filters." : "Nothing here"}</div>`}`;
 }
 
 /* ----- all enquiries ----- */
+const LEAD_TABS = [["all", "All", STAGE_NAMES], ["new", "New", ["New"]], ["contact", "In contact", ["Contacted", "No Response", "Interested"]], ["visits", "Visits", ["Visit Scheduled", "Visited"]],
+  ["applying", "Applying", ["Application", "Assessment", "Documents", "Fee Paid"]], ["admitted", "Admitted", ["Admitted"]], ["nextyear", "Next year", ["Next Year"]], ["closed", "Lost & closed", ["Lost", "Not Reachable", "Invalid", "Closed"]]];
+const leadTab = () => LEAD_TABS.find(t => t[0] === ui.leadTab) || LEAD_TABS[0];
 function filteredLeads(){
-  const q = ui.q.trim().toLowerCase(), qd = q.replace(/\D/g, "");
-  const L = db.leads.filter(l =>
-    (ui.status === "All" || (ui.status === "Open" ? isOpen(l) : !isOpen(l))) &&
-    (ui.type === "All" || l.type === ui.type) &&
-    (!ui.stage || l.stage === ui.stage) &&
-    (!ui.source || l.source === ui.source) &&
-    (!ui.owner || (ui.owner === "__none" ? !l.assignedTo : l.assignedTo === ui.owner)) &&
-    (!ui.heat || heatOf(l) === ui.heat) &&
-    (!ui.sib || l.sibling === "Yes") &&
-    (!ui.campaign || (ui.campaign === "__none" ? !l.campaign : l.campaign === ui.campaign)) &&
-    (!q || [l.name, kidNames(l), classesOf(l), l.location, l.notes, l.source, l.campaign, l.assignedTo, l.email].join(" ").toLowerCase().includes(q) || (qd.length >= 3 && (l.phone || "").includes(qd)))
-  );
+  const L = db.leads.filter(l => leadTab()[2].includes(l.stage) && matchesFilters(l, ""));
   const s = { "date-desc": (a, b) => b.date.localeCompare(a.date), "date-asc": (a, b) => a.date.localeCompare(b.date),
     "due": (a, b) => (a.nextFollowUp || "9").localeCompare(b.nextFollowUp || "9"), "name": (a, b) => (a.name || "~").localeCompare(b.name || "~"),
     "score": (a, b) => (scoreOf(b) ?? -999) - (scoreOf(a) ?? -999) }[ui.sort] || ((a, b) => b.date.localeCompare(a.date));
   return L.sort(s);
 }
 function renderLeads(){
+  if (ui.stage && !leadTab()[2].includes(ui.stage)) ui.stage = "";
   const L = filteredLeads();
-  const sources = [...new Set([...list(db.settings.sources), ...db.leads.map(l => l.source).filter(Boolean)])];
-  const opt = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(v => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
-  const sel_ = (key, pairs) => `<select data-ui="${key}">${pairs.map(([v, l]) => `<option value="${v}" ${ui[key] === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const allSel = L.length && L.every(l => sel.has(l.id));
-  const nf = ["status","type","stage","source","owner","heat","sib","campaign"].filter(k => ui[k] && ui[k] !== "All").length;
-  return topbar("All enquiries", can("export") ? `<button class="btn noprint desk-only" data-act="export-xlsx">Export Excel</button>` : "") + `
-  <div class="filters ${isMobile() && !ui.filtersOpen ? "collapsed" : ""}">
-    <input class="q" type="search" placeholder="Search name, phone, area, notes…" value="${esc(ui.q)}" data-ui="q">
-    <button class="btn ftoggle" data-act="toggle-filters">${ui.filtersOpen ? "Hide filters" : `Filters${nf ? ` (${nf})` : ""}`}</button>
-    ${sel_("status", [["All","Open + closed"],["Open","Open only"],["Closed","Closed only"]])}
-    ${sel_("type", [["All","All types"],["Admission","Admission"],["Job","Job enquiry"],["Other","Other"]])}
-    <select data-ui="stage">${opt(STAGE_NAMES, ui.stage, "All stages")}</select>
-    <select data-ui="source">${opt(sources, ui.source, "All sources")}</select>
-    ${can("viewAll") ? sel_("owner", [["","Anyone"], ...staffNames().map(n => [esc(n), esc(n)]), ["__none","Unassigned"]]) : ""}
-    ${sel_("heat", [["","Any score"],["Hot","Hot"],["Warm","Warm"],["Cold","Cold"]])}
-    ${sel_("sib", [["","Any family"],["Yes","Sibling at school"]])}
-    ${campaignList().length ? sel_("campaign", [["","All campaigns"], ...campaignList().map(c => [esc(c), esc(c)]), ["__none","No campaign"]]) : ""}
-    ${sel_("sort", [["date-desc","Newest first"],["date-asc","Oldest first"],["due","Follow-up due"],["score","Lead score"],["name","Name A–Z"]])}
-  </div>
+  const stage = ui.stage; ui.stage = ""; const pool = db.leads.filter(l => matchesFilters(l, "")); ui.stage = stage;   // tab counts ignore the stage filter
+  return topbar("All enquiries", (can("import") ? `<button class="btn noprint desk-only" data-act="import">Import Excel</button>` : "") + (can("export") ? `<button class="btn noprint desk-only" data-act="export-xlsx">Export Excel</button>` : "")) +
+  sectionTabs("leadTab", LEAD_TABS.map(([k, l, st]) => [k, esc(l), pool.filter(x => st.includes(x.stage)).length]), leadTab()[0]) +
+  filterBar("", ["cls", "source", ...(can("viewAll") ? ["owner"] : []), "status"], ["type", "stage", "heat", "due", "contact", "visit", "acYear", "transport", "sib", "campaign", "from", "to"],
+    { search: "Search name, phone, area, notes…", sort: [["date-desc", "Newest first"], ["date-asc", "Oldest first"], ["due", "Follow-up due"], ["score", "Lead score"], ["name", "Name A–Z"]] }) + `
   ${bulkBar()}
   <p class="hint" style="margin:0 0 8px">${L.length} of ${db.leads.length} enquiries</p>
   ${L.length && isMobile() ? mobileList(L) : ""}
-  ${L.length && !isMobile() ? `<table class="leads"><thead><tr><th><input type="checkbox" data-act="sel-all" ${allSel ? "checked" : ""} title="Select all shown"></th><th>Date</th><th>Name</th><th>Phone</th><th>Class</th><th>Source</th><th>Stage</th><th>Next follow-up</th><th></th></tr></thead><tbody>
+  ${L.length && !isMobile() ? `<table class="leads"><thead><tr><th><input type="checkbox" data-act="sel-all" ${allSel ? "checked" : ""} title="Select all shown" aria-label="Select all shown"></th><th>Date</th><th>Name</th><th>Phone</th><th>Class</th><th>Source</th><th>Stage</th><th>Next follow-up</th><th></th></tr></thead><tbody>
   ${L.map(l => `<tr data-act="open" data-id="${l.id}">
-    <td><input type="checkbox" data-act="sel" data-id="${l.id}" ${sel.has(l.id) ? "checked" : ""}></td>
+    <td><input type="checkbox" data-act="sel" data-id="${l.id}" ${sel.has(l.id) ? "checked" : ""} aria-label="Select"></td>
     <td>${fmtDate(l.date)}</td>
     <td>${heatTag(l)} <b>${displayName(l)}</b>${sibTag(l)}${l.name && kidNames(l) ? `<div class="hint">${esc(kidNames(l))}</div>` : ""}${l.type !== "Admission" ? ` <span class="tag">${esc(l.type)}</span>` : ""}</td>
     <td>${esc(fmtPhone(l.phone) || l.phoneRaw)}</td><td>${esc(classesOf(l))}</td><td>${esc(l.source)}${l.campaign ? `<div class="hint">${esc(l.campaign)}</div>` : ""}</td><td>${chip(l.stage)}</td>
@@ -943,10 +1195,11 @@ function mobileList(L){
 }
 function bulkBar(){
   if (!sel.size) return "";
-  return `<div class="bulkbar"><b>${sel.size} selected</b>
+  const shown = new Set(filteredLeads().map(l => l.id)), away = [...sel].filter(id => !shown.has(id)).length;
+  return `<div class="bulkbar"><b>${sel.size} selected${away ? ` (${away} not shown by the filters)` : ""}</b>
     ${can("bulk") ? `<button class="btn sm wa" data-act="bulk-sel">WhatsApp them</button>` : ""}
-    ${can("assign") ? `<select data-bulk="assign" style="width:auto"><option value="">Assign to…</option>${staffNames().map(n => `<option>${esc(n)}</option>`).join("")}</select>` : ""}
-    <select data-bulk="stage" style="width:auto"><option value="">Move to stage…</option>${STAGE_NAMES.map(s => `<option>${s}</option>`).join("")}</select>
+    ${can("assign") ? `<select data-bulk="assign" aria-label="Assign to" style="width:auto"><option value="">Assign to…</option>${staffNames().map(n => `<option>${esc(n)}</option>`).join("")}</select>` : ""}
+    <select data-bulk="stage" aria-label="Move to stage" style="width:auto"><option value="">Move to stage…</option>${STAGE_NAMES.map(s => `<option>${s}</option>`).join("")}</select>
     <button class="btn sm" data-act="sel-clear">Clear</button></div>`;
 }
 
@@ -1023,18 +1276,18 @@ function targetCard(){
   const p = Math.min(100, C / T * 100);
   return `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><b style="font-size:24px">${C}</b><span class="muted">of ${T} admitted · ${Math.round(C / T * 100)}%</span></div>
     <div class="track" style="margin:8px 0"><div class="fill" style="width:${p}%;background:${p >= 100 ? "var(--ok)" : "var(--s1)"}"></div></div>
-    <p class="hint" style="margin:0 0 10px">${need ? `<b>${need} more</b> needed` : "Target reached 🎉"} · ${P} in process (application to documents)</p>
+    <p class="hint" style="margin:0 0 10px">${need ? `<b>${need} more</b> needed` : "Target reached"} · ${P} in process (application to documents)</p>
     <div class="bars">${S.map(s => `<div class="row"><span class="lbl">${esc(s.c)}</span><div class="track"><div class="fill" style="width:${Math.min(100, s.confirmed / tgt(s) * 100)}%;background:${s.confirmed >= tgt(s) ? "var(--ok)" : "var(--s1)"}"></div></div><b>${s.confirmed} / ${tgt(s)}</b></div>`).join("")}</div>`;
 }
 function renderSeats(){
   const S = seatStats(), yr = seatYear();
   const years = [...new Set([db.settings.academicYear, ...db.leads.map(l => l.academicYear).filter(Boolean)])];
   const tot = k => S.reduce((n, s) => n + (s[k] || 0), 0);
-  return topbar("Seat availability", `<select data-ui="seatYear" style="width:auto">${years.map(y => `<option ${y === yr ? "selected" : ""}>${esc(y)}</option>`).join("")}<option value="__all" ${yr === "__all" ? "selected" : ""}>All years</option></select>`) + `
-  <p class="hint">Enter the number of seats for each class, and the <b>Target</b> = how many admissions you aim for (blank = fill the seats); the Dashboard shows progress. <b>Confirmed</b> = children at Fee Paid or Admitted. <b>In process</b> = Application, Assessment or Documents. <b>Pipeline</b> = open enquiries before application. Enquiries without an academic year are counted in every year.</p>
+  return topbar("Seat availability", `<select data-ui="seatYear" aria-label="School year" style="width:auto">${years.map(y => `<option ${y === yr ? "selected" : ""}>${esc(y)}</option>`).join("")}<option value="__all" ${yr === "__all" ? "selected" : ""}>All years</option></select>`) + `
+  <p class="hint">${can("settings") ? "" : "Only the Admin can change these numbers. "}Enter the number of seats for each class, and the <b>Target</b> = how many admissions you aim for (blank = fill the seats); the Dashboard shows progress. <b>Confirmed</b> = children at Fee Paid or Admitted. <b>In process</b> = Application, Assessment or Documents. <b>Pipeline</b> = open enquiries before application. Enquiries without an academic year are counted in every year.</p>
   <table class="seat"><thead><tr><th>Class</th><th>Seats</th><th>Target</th><th>Confirmed</th><th>In process</th><th>Pipeline</th><th>Available</th><th style="width:30%">Filled</th></tr></thead><tbody>
   ${S.map(s => { const p = s.cap ? Math.min(100, s.confirmed / s.cap * 100) : 0; const col = !s.cap ? "var(--border)" : p >= 100 ? "var(--danger)" : p >= 90 ? "var(--warn)" : "var(--ok)";
-    return `<tr><td><b>${esc(s.c)}</b></td><td><input type="number" min="0" data-seat="${esc(s.c)}" value="${s.cap || ""}" placeholder="—" style="width:80px"></td><td><input type="number" min="0" data-target="${esc(s.c)}" value="${s.target || ""}" placeholder="—" style="width:80px" title="Admissions you aim for in ${esc(s.c)}"></td>
+    return `<tr><td><b>${esc(s.c)}</b></td><td><input type="number" min="0" data-seat="${esc(s.c)}" aria-label="Seats in ${esc(s.c)}" ${can("settings") ? "" : "disabled"} value="${s.cap || ""}" placeholder="—" style="width:80px"></td><td><input type="number" min="0" data-target="${esc(s.c)}" aria-label="Target for ${esc(s.c)}" ${can("settings") ? "" : "disabled"} value="${s.target || ""}" placeholder="—" style="width:80px" title="Admissions you aim for in ${esc(s.c)}"></td>
     <td>${s.confirmed}</td><td>${s.process}</td><td>${s.pipeline}</td>
     <td>${s.avail == null ? `<span class="muted">—</span>` : s.avail <= 0 ? `<span class="chip" style="color:var(--danger);background:color-mix(in srgb,var(--danger) 14%,transparent)">Full${s.avail < 0 ? ` (+${-s.avail})` : ""}</span>` : s.avail <= Math.ceil(s.cap * .1) ? `<b class="due-today">${s.avail} left</b>` : s.avail}</td>
     <td><div class="track"><div class="fill" style="width:${p}%;background:${col}"></div></div></td></tr>`; }).join("")}
@@ -1063,41 +1316,56 @@ function renderJobs(){
 
 /* ----- activity log ----- */
 let actCache = { key: "", rows: null, loading: false, error: "" };
-function actFrom(){ return ui.actRange === "all" ? "" : addDays(todayISO(), -(+ui.actRange - 1)); }
+const dayStart = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toISOString(); };     // midnight here, not in London
+function actSpan(){
+  const r = ui.actRange, t = todayISO();
+  if (r === "custom") return [dayStart(ui.actFrom || addDays(t, -6)), dayStart(addDays(ui.actTo || t, 1))];
+  return [r === "all" ? "" : dayStart(addDays(t, -((+r || 7) - 1))), ""];
+}
 async function loadActivity(){
-  const key = actFrom();
+  const [from, to] = actSpan(), key = from + "|" + to;
   if (actCache.loading) return;
   actCache.loading = true; actCache.error = "";
-  try { const r = await api("activity", { from: key }); actCache = { key, rows: r.rows || [], loading: false, error: "" }; }
-  catch(e){ actCache = { key, rows: actCache.rows, loading: false, error: e.message }; }
+  try { const r = await api("activity", { from, to }); actCache = { key, rows: r.rows || [], total: r.total || 0, loading: false, error: "" }; }
+  catch(e){ actCache = { key, rows: null, loading: false, error: e.message }; }
   if (ui.view === "activity") render();
 }
 function activityRows(){
-  if (!syncOn()) { const f = actFrom(); return db.activity.filter(a => !f || a.at.slice(0, 10) >= f).slice().reverse(); }
-  if (actCache.key !== actFrom() || !actCache.rows) { loadActivity(); return null; }
-  return actCache.rows;
+  const [from, to] = actSpan();
+  if (!syncOn()) return db.activity.filter(a => (!from || a.at >= from) && (!to || a.at < to)).slice().reverse();
+  if (actCache.key !== from + "|" + to) { loadActivity(); return null; }
+  if (!actCache.rows) return null;
+  // what this device has not sent yet is shown as well
+  return [...db.actQ.filter(a => (!from || a.at >= from) && (!to || a.at < to)).reverse(), ...actCache.rows];
+}
+const ACT_AREAS = [["money", "Money in and out", /^(Money|Payment|Voucher|Account|Fee|Student fees)/], ["school", "Students and staff", /^(Student(?! fees)|Staff)/], ["setup", "Settings, roles and users", /^(Settings|Role|User|Backup|Test report|Setup|Admin)/], ["sign", "Signing in", /sign|password|log ?in|log ?out/i], ["out", "Exports and prints", /^(Export|Print|Voucher (printed|PDF|sent)|Backup d)/], ["undo", "Deleted, cancelled, refused", /delete|cancel|refused|brought back|removed/i]];
+const inArea = (r, k) => k === "lead" ? !ACT_AREAS.some(a => a[0] !== "undo" && a[2].test(r.type)) : ACT_AREAS.find(a => a[0] === k)[2].test(r.type);
+function activityShown(rows){
+  const q = ui.actQ.trim().toLowerCase(), area = ui.actArea === "lead" || ACT_AREAS.some(a => a[0] === ui.actArea) ? ui.actArea : "";
+  return rows.filter(r => (!ui.actUser || r.user === ui.actUser) && (!ui.actType || r.type === ui.actType) && (!area || inArea(r, area)) && (!q || [r.user, r.type, r.lead, r.details].join(" ").toLowerCase().includes(q)));
 }
 function renderActivity(){
   const rows = activityRows();
-  const users = rows ? [...new Set(rows.map(r => r.user).filter(Boolean))].sort() : [];
-  const types = rows ? [...new Set(rows.map(r => r.type))].sort() : [];
-  const q = ui.actQ.trim().toLowerCase();
-  const R = (rows || []).filter(r => (!ui.actUser || r.user === ui.actUser) && (!ui.actType || r.type === ui.actType) &&
-    (!q || [r.user, r.type, r.lead, r.details].join(" ").toLowerCase().includes(q)));
-  const opt = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(v => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
-  const when = iso => { const d = new Date(iso); return `${fmtDate(isoOf(d))} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; };
-  const body = rows === null ? `<div class="empty">${actCache.error ? "Could not load: " + esc(actCache.error) : "Loading activity…"}</div>`
+  const users = [...new Set([...(rows || []).map(r => r.user), ui.actUser].filter(Boolean))].sort();
+  const types = [...new Set([...(rows || []).map(r => r.type), ui.actType].filter(Boolean))].sort();
+  const R = activityShown(rows || []);
+  const opt = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(v => { const [a, b] = Array.isArray(v) ? v : [v, v]; return `<option value="${esc(a)}" ${a === cur ? "selected" : ""}>${esc(b)}</option>`; }).join("");
+  const when = iso => { const d = new Date(iso); return isNaN(d) ? "" : `${fmtDate(isoOf(d))} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`; };
+  const body = rows === null ? `<div class="empty">${actCache.error ? `Could not load: ${esc(actCache.error)} <button class="btn sm" data-act="act-refresh">Try again</button>` : "Loading activity…"}</div>`
     : !R.length ? `<div class="empty">No activity for these filters</div>`
-    : isMobile() ? `<div class="mlist">${R.slice(0, 400).map(r => `<div class="mrow" ${r.leadId ? `data-act="open-act" data-id="${esc(r.leadId)}"` : ""}><div class="mmain"><div class="mtop"><b>${esc(r.type)}</b><span class="hint">${when(r.at)}</span></div><div class="meta">${esc(r.user || "—")}${r.lead ? ` · ${esc(r.lead)}` : ""}</div>${r.details ? `<div class="meta">${esc(r.details)}</div>` : ""}</div></div>`).join("")}</div>`
+    : isMobile() ? `<div class="mlist">${R.slice(0, 400).map(r => `<div class="mrow" ${r.leadId ? `data-act="open-act" data-id="${esc(r.leadId)}"` : ""}><div class="mmain"><div class="mtop"><b>${esc(r.type)}</b><span class="hint">${when(r.at)}</span></div><div class="meta">${esc(r.user || "—")}${r.lead ? ` · ${esc(r.lead)}` : ""}</div>${r.details ? `<div class="meta actd">${esc(r.details)}</div>` : ""}</div></div>`).join("")}</div>`
     : tbl(["When", "Who", "Action", "Enquiry", "Details"], R.slice(0, 1000).map(r => [`<span style="white-space:nowrap">${when(r.at)}</span>`, esc(r.user || "—"), `<b>${esc(r.type)}</b>`,
-        r.leadId && db.leads.some(l => l.id === r.leadId) ? `<a href="#" data-act="open-act" data-id="${esc(r.leadId)}">${esc(r.lead || "open")}</a>` : esc(r.lead), esc(r.details)]));
+        r.leadId && db.leads.some(l => l.id === r.leadId) ? `<a href="#" data-act="open-act" data-id="${esc(r.leadId)}">${esc(r.lead || "open")}</a>` : esc(r.lead), `<div class="actd">${esc(r.details)}</div>`]));
+  const max = isMobile() ? 400 : 1000, t = todayISO();
   return `<div class="top"><h1>Activity log</h1>
-    <select data-ui="actRange" style="width:auto">${[["1","Today"],["7","Last 7 days"],["30","Last 30 days"],["90","Last 90 days"],["all","All"]].map(([v, l]) => `<option value="${v}" ${ui.actRange === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-    ${syncOn() ? `<button class="btn" data-act="act-refresh">Refresh</button>` : ""}${can("export") ? `<button class="btn desk-only" data-act="act-export">Export</button>` : ""}</div>
-  <p class="hint">${syncOn() ? "Every change by every user is recorded on the server and cannot be edited, including sign-ins and failed sign-in attempts." : "Activity on this device. Connect the shared Google Sheet to record every user's activity centrally."}</p>
-  <div class="filters"><input class="q" type="search" placeholder="Search…" value="${esc(ui.actQ)}" data-ui="actQ">
-    <select data-ui="actUser">${opt(users, ui.actUser, "All users")}</select><select data-ui="actType">${opt(types, ui.actType, "All actions")}</select></div>
-  ${rows ? `<p class="hint" style="margin:0 0 8px">${R.length} entries${R.length > 1000 ? " (showing latest 1000)" : ""}</p>` : ""}${body}`;
+    ${syncOn() ? `<button class="btn" data-act="act-refresh">Refresh</button>` : ""}${can("actExport") ? `<button class="btn desk-only" data-act="act-export">Export</button>` : ""}</div>
+  <p class="hint">${syncOn() ? "Every payment and every change by every user is recorded on the server and cannot be edited, including sign-ins and failed sign-in attempts." : "Every payment and every change made on this device. Connect the shared Google Sheet to record every user's activity centrally."}${can("accView") ? "" : " Payments and salaries your role can't see are left out."}</p>
+  <div class="filters fb open"><input class="q" type="search" placeholder="Search name, amount, voucher number…" value="${esc(ui.actQ)}" data-ui="actQ" aria-label="Search">
+    <select data-ui="actRange" aria-label="Period">${opt([["1","Today"],["7","Last 7 days"],["30","Last 30 days"],["90","Last 90 days"],["custom","Custom dates"]], ui.actRange, "All time").replace('value=""', 'value="all"')}</select>
+    ${ui.actRange === "custom" ? `<label class="fdate">From<input type="date" data-ui="actFrom" value="${esc(ui.actFrom || addDays(t, -6))}"></label><label class="fdate">To<input type="date" data-ui="actTo" value="${esc(ui.actTo || t)}"></label>` : ""}
+    <select data-ui="actArea" aria-label="About">${opt([["money", "Money in and out"], ["lead", "Enquiries"], ...ACT_AREAS.slice(1)], ui.actArea, "Everything")}</select>
+    <select data-ui="actUser" aria-label="User">${opt(users, ui.actUser, "All users")}</select><select data-ui="actType" aria-label="Action">${opt(types, ui.actType, "All actions")}</select></div>
+  ${rows ? `<p class="hint" style="margin:0 0 8px">${R.length} entries${R.length > max ? ` (showing the latest ${max})` : ""}${syncOn() && actCache.total > 5000 ? ` · only the latest 5,000 of ${actCache.total} are loaded, choose shorter dates to see older ones` : ""}</p>` : ""}${body}`;
 }
 
 /* ----- users (admin) ----- */
@@ -1108,33 +1376,17 @@ async function loadUsers(){
   if (ui.view === "settings") render();
 }
 function usersSection(){
-  if (!syncOn()) return `<p class="hint">User sign-in and access roles work once the shared Google Sheet is connected (see the left card). Until then, anyone using this device has full access.</p>`;
+  if (!syncOn()) return `<p class="hint">Users and roles work once the shared Google Sheet is connected under “Shared database & sign-in”. Until then, anyone using this device has full access.</p>`;
   if (!can("users")) return "";
   if (!usersCache) { loadUsers(); return `<div class="empty">Loading users…</div>`; }
   if (usersCache.error) return `<div class="warnbox">Could not load users: ${esc(usersCache.error)}</div>`;
-  return `${tbl(["Name", "User name", "Role", "Contact", "Status", ""], usersCache.map(u => [
-    `<b>${esc(u.name)}</b>`, esc(u.username), esc(u.role), `${esc(u.phone || "")}${u.email ? `<div class="hint">${esc(u.email)}</div>` : ""}`,
+  const tab = ["roles", "compare"].includes(ui.usrTab) ? ui.usrTab : "people";
+  return sectionTabs("usrTab", [["people", "People", usersCache.length], ["roles", "Roles", roleNames().length], ["compare", "Compare roles"]], tab) + (tab === "roles" ? rolesSection() : tab === "compare" ? compareSection() :
+   `<p class="hint">Who can sign in, and with which role. “Own access” gives one person different access from everyone else with the same role.</p>${tbl(["Name", "User name", "Role", "Contact", "Status", ""], usersCache.map(u => [
+    `<b>${esc(u.name)}</b>`, esc(u.username), `${esc(u.role)}<div class="hint rolehint">${esc(roleText(u.role))}</div>`, `${esc(u.phone || "")}${u.email ? `<div class="hint">${esc(u.email)}</div>` : ""}`,
     u.active ? `<span class="chip" style="color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)">Active</span>` : `<span class="chip" style="color:var(--muted);background:var(--surface2)">Disabled</span>`,
-    `<button class="btn sm" data-act="user-edit" data-u="${esc(u.username)}">Edit</button>`]))}
-    <div class="acts" style="margin-top:10px"><button class="btn primary" data-act="user-edit">+ Add user</button></div>
-    <details style="margin-top:12px"><summary class="hint">What each role can do</summary>${Object.keys(ROLE_INFO).map(r => `<p class="hint" style="margin:6px 0"><b>${r}</b>: ${esc(roleText(r))}</p>`).join("")}</details>
-    ${roleRulesSection()}`;
-}
-// a role's description; once the Admin changes its rules, list what it can do
-function roleText(r){
-  if (!hasCustomRules(r)) return ROLE_INFO[r] || "";
-  const on = PERMS.filter(p => permsOf(r).includes(p[0])).map(p => p[1].replace(/ \(.*\)$/, ""));
-  return `Custom rules: ${on.join(", ") || "nothing"}${r === "Marketing" ? " – only social media enquiries" : ""}`;
-}
-function roleRulesSection(){
-  const roles = Object.keys(ROLES).filter(r => r !== "Admin");
-  const row = ([p, label, kind], i) => `${i === 0 || PERMS[i - 1][2] !== kind ? `<tr><td colspan="${roles.length + 1}" class="hint" style="font-weight:600;padding-top:10px">${kind === "page" ? "Pages they can open" : "What they can do"}</td></tr>` : ""}
-    <tr><td>${esc(label)}</td>${roles.map(r => `<td style="text-align:center"><input type="checkbox" data-role-rule="${r}" data-rule-perm="${p}" ${permsOf(r).includes(p) ? "checked" : ""} aria-label="${esc(r)}: ${esc(label)}"></td>`).join("")}</tr>`;
-  return `<h3 style="margin-top:20px">Role rules</h3>
-    <p class="hint">Tick what each role may open and do. Changes apply to everyone with that role the next time their tracker syncs (within a minute). The Admin always has everything, including Settings and Users.</p>
-    <div class="calwrap"><table class="rep rules"><thead><tr><th></th>${roles.map(r => `<th style="text-align:center">${r}${hasCustomRules(r) ? `<div><button class="btn sm" data-act="rule-reset" data-role="${r}" title="Back to the standard rules for ${r}">Reset</button></div>` : ""}</th>`).join("")}</tr></thead>
-    <tbody>${PERMS.map(row).join("")}</tbody></table></div>
-    <p class="hint">Marketing always sees only enquiries from the social media sources in Settings → Lists, whatever is ticked here. Hiding a page hides it from the menu and the reports; it is not a lock on the data itself.</p>`;
+    `<span class="acts"><button class="btn sm" data-act="user-edit" data-u="${esc(u.username)}">Edit</button>${u.role === "Admin" ? "" : `<button class="btn sm" data-act="role-own" data-u="${esc(u.username)}">Own access</button>`}</span>`]))}
+    <div class="acts" style="margin-top:10px"><button class="btn primary" data-act="user-edit">+ Add user</button></div>`);
 }
 function userForm(username){
   const u = username && Array.isArray(usersCache) ? usersCache.find(x => x.username === username) : null;
@@ -1143,7 +1395,7 @@ function userForm(username){
   <div class="dlg-b"><div class="form">
     <label>Full name<input type="text" name="name" required value="${esc(u ? u.name : "")}"></label>
     <label>User name (for signing in)<input type="text" name="username" required autocapitalize="none" value="${esc(u ? u.username : "")}" ${u ? "readonly" : ""} pattern="[a-z0-9._-]{3,30}" title="3–30 lowercase letters, numbers, dot, dash"></label>
-    <label>Role<select name="role">${Object.keys(ROLES).map(r => `<option ${u && u.role === r ? "selected" : (!u && r === "Counsellor" ? "selected" : "")}>${r}</option>`).join("")}</select></label>
+    <label>Role<select name="role">${roleNames().map(r => `<option ${u && u.role === r ? "selected" : (!u && r === "Counsellor" ? "selected" : "")}>${esc(r)}</option>`).join("")}</select></label>
     <label>Status<select name="active"><option value="1" ${!u || u.active ? "selected" : ""}>Active</option><option value="0" ${u && !u.active ? "selected" : ""}>Disabled (cannot sign in)</option></select></label>
     <label>WhatsApp number<input type="tel" name="phone" value="${esc(u ? u.phone || "" : "")}" placeholder="for daily lists"></label>
     <label>Email<input type="email" name="email" value="${esc(u ? u.email || "" : "")}" placeholder="for the 7 AM email"></label>
@@ -1158,6 +1410,7 @@ function userForm(username){
     const fd = Object.fromEntries(new FormData(f).entries());
     const btn = f.querySelector("[type=submit]"); btn.disabled = true;
     try {
+      await sendSettings();        // a role that was just added must reach the script first
       await api("saveUser", { user: { username: fd.username.trim().toLowerCase(), name: fd.name.trim(), role: fd.role, active: fd.active === "1", phone: fd.phone.trim(), email: fd.email.trim() }, password: fd.password, isNew: !u });
       closeDialog(); toast(u ? "User updated" : `User added. Share the user name and temporary password with ${fd.name.trim()}.`);
       usersCache = null; render();
@@ -1187,15 +1440,15 @@ function passwordForm(){
 /* ----- phone "More" sheet ----- */
 function moreSheet(){
   const jc = db.leads.filter(l => l.type !== "Admission" && isOpen(l)).length;
-  const items = [["seats", "Seats", "seats"], ["reports", "Reports", "reports"], ["activity", "Activity log", "activity"], ["jobs", `Job enquiries${jc ? ` <span class="badge soft">${jc}</span>` : ""}`, "jobs"], ["settings", can("settings") ? "Settings" : "My account & settings"]]
+  const items = [["students", "Students", "students"], ["staff", "Teachers & staff", "teachers"], ["money", "Money", "money"], ["seats", "Seats", "seats"], ["reports", "Reports", "reports"], ["activity", "Activity log", "activity"], ["jobs", `Job enquiries${jc ? ` <span class="badge soft">${jc}</span>` : ""}`, "jobs"], ["settings", can("settings") ? "Settings" : "My account & settings"]]
     .filter(i => !i[2] || can(i[2]));
   showDialog(`<div class="dlg-h"><b>More</b><button class="x" data-act="close-dlg">×</button></div>
   <div class="dlg-b"><div class="morelist">
     ${items.map(([v, l]) => `<button class="btn" data-act="nav-close" data-view="${v}"><span>${l}</span><span class="muted">›</span></button>`).join("")}
-    <button class="btn" data-act="paste"><span>Paste an enquiry</span><span class="muted">›</span></button>
+    <button class="btn" data-act="paste" ${can("leadAdd") ? "" : "hidden"}><span>Paste an enquiry</span><span class="muted">›</span></button>
     <a class="btn" href="manual.html" target="_blank" rel="noopener"><span>User manual &amp; workflow</span><span class="muted">↗</span></a>
   </div>
-  ${syncOn() && role() === "Counsellor" ? "" : `<label class="flabel" style="margin-top:16px">Showing work for<select id="me2"><option value="">Everyone</option>${staffNames().map(n => `<option ${n === local.me ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`}
+  ${syncOn() && (ownWork(role()) || noLeads()) ? "" : `<label class="flabel" style="margin-top:16px">Showing work for<select id="me2"><option value="">Everyone</option>${staffNames().map(n => `<option ${n === local.me ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`}
   <label class="flabel" style="margin-top:16px">Theme${themeSelect("theme2")}</label>
   <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
     <span id="sync2" class="hint" style="display:flex;align-items:center;gap:6px">${syncLabel()}</span>
@@ -1251,7 +1504,7 @@ function applyTheme(t){
   if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); else document.documentElement.removeAttribute("data-theme");
   try { if (t === "auto") localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, t); } catch(e){}
   const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0a0f1c" : "#2557e8");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0a4a53" : "#0a6e78");
   document.querySelectorAll(".seg [data-act='theme']").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === t)));
 }
 // three icon buttons: Auto (device) · Light · Dark
@@ -1321,39 +1574,37 @@ function accountView(){
     <a class="btn" href="manual.html" target="_blank" rel="noopener">Open the user manual &amp; workflow ↗</a>
   </div></div>`;
 }
+const SETTINGS_TABS = [["school", "School"], ["database", "Shared database & sign-in"], ["users", "Users & access roles"], ["form", "Online enquiry form & QR codes"], ["visits", "Visits"], ["lists", "Lists"], ["vouchers", "Receipts & vouchers"], ["whatsapp", "WhatsApp messages"], ["reports", "Reports & emails"], ["data", "Data & backup"], ["device", "This device"]];
 function renderSettings(){
   if (!can("settings")) return accountView();
   const s = db.settings;
   const ta = (key, label, hint = "", rows = 2) => `<label class="full">${label}<textarea data-set="${key}" rows="${rows}" style="min-height:0">${esc(s[key])}</textarea>${hint ? `<span class="hint" style="font-weight:400">${hint}</span>` : ""}</label>`;
   const inp = (key, label, ph = "") => `<label>${label}<input type="text" data-set="${key}" value="${esc(s[key])}" placeholder="${esc(ph)}"></label>`;
-  return topbar("Settings & data") + `<div class="grid two settings">
-  <div class="card"><h2>School</h2>
+  const sections = {
+  school: () => `<div class="card"><h2>School</h2>
     <div class="form">
       <label class="full">School name<input type="text" data-set="schoolName" value="${esc(s.schoolName)}"></label>
       <label>Default country code<select data-set="country">${[["971","UAE (+971)"],["91","India (+91)"],["966","Saudi (+966)"],["974","Qatar (+974)"],["968","Oman (+968)"],["965","Kuwait (+965)"],["973","Bahrain (+973)"]].map(([v, l]) => `<option value="${v}" ${s.country === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      ${inp("academicYear", "Admission year", "2027-28")}
+      ${inp("academicYear", "Admission year (new enquiries)", "2027-28")}
+      ${inp("currentYear", "Current school year (students and fees)", yearOn(todayISO()))}
       ${inp("currency", "Currency", "AED")}
       ${inp("hrEmail", "HR email (for job replies)", "hr@school.com")}
-      <label class="full" style="flex-direction:row;align-items:center;gap:8px;font-weight:500"><input type="checkbox" data-set="blockPastFollowUp" ${s.blockPastFollowUp ? "checked" : ""}> Don't allow a <b>next follow-up</b> date in the past (the enquiry date can still be in the past)</label>
+      <label class="full" style="flex-direction:row;align-items:center;gap:8px;font-weight:500"><input type="checkbox" data-set="blockPastFollowUp" ${s.blockPastFollowUp ? "checked" : ""}> <span>Don't allow a <b>next follow-up</b> date in the past (the enquiry date can still be in the past)</span></label>
       ${syncOn() ? `<p class="hint full" style="margin:0">Staff for assigning leads and daily emails come from <b>Users & access roles</b>. Unassigned leads go to the first counsellor.</p>`
         : ta("counsellors", "Staff – one per line:  Name | WhatsApp number | email", "Phone and email are used to send each person their daily list. Unassigned leads go to the first person.", 4)}
     </div>
-  </div>
-  <div class="card"><h2>Shared database & sign-in</h2>
+  </div>`,
+  database: () => `<div class="card"><h2>Shared database & sign-in</h2>
     ${syncOn() ? `<p>✅ Connected to the Google Sheet. Signed in as <b>${esc(meName())}</b> (${esc(role())}).</p><p class="hint">Last sync: ${local.lastSync ? new Date(local.lastSync).toLocaleString() : "—"}${db.dirty.length ? ` · ${db.dirty.length} changes waiting to upload` : ""}</p>
       <div class="acts"><button class="btn" data-act="sync-now">Sync now</button><button class="btn" data-act="change-pw">Change password</button><button class="btn danger" data-act="logout">Sign out</button></div>`
     : `<p class="hint">Right now data is stored only in this browser and there is no sign-in. Connect a Google Sheet to share live data with all staff, give each person their own login and role, record an activity log, save online-form enquiries automatically and email everyone their follow-ups at 7 AM. Follow <b>SETUP.md</b> (about 10 minutes), then paste the web app address here.</p>
       <div class="form"><label class="full">Web app address<input type="text" id="sync-url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(local.syncUrl)}"></label></div>
       <div class="acts" style="margin-top:10px"><button class="btn primary" data-act="sync-connect">Connect</button></div>`}
-    <h2 style="margin-top:18px">Users & access roles</h2>
+  </div>`,
+  users: () => `<div class="card"><h2>Users & access roles</h2>
     ${usersSection()}
-    <h2 style="margin-top:18px">Reminders on this computer</h2>
-    <p class="hint">Shows a desktop notification with your due follow-ups when the tracker is open, and when new online enquiries arrive.</p>
-    <button class="btn" data-act="notif">${"Notification" in window && Notification.permission === "granted" ? "Reminders are on ✓ (test)" : "Turn on reminders"}</button>
-    <h2 style="margin-top:18px">Install on phones</h2>
-    <p class="hint">Open the tracker's web address in Chrome (Android) or Safari (iPhone). Choose <b>Add to Home screen</b>. It then opens like an app, and tapping <b>Call</b> dials the number and then asks you to log the call.</p>
-  </div>
-  <div class="card"><h2>Online enquiry form & QR codes</h2>
+  </div>`,
+  form: () => `<div class="card"><h2>Online enquiry form & QR codes</h2>
     <div class="form">
       ${inp("schoolWhatsApp", "School WhatsApp number (form fallback)", "05X XXX XXXX")}
       ${inp("alertEmail", "Email alert for new online enquiries", "admissions@school.com")}
@@ -1361,51 +1612,70 @@ function renderSettings(){
       <label>Source for this link / QR<select id="qr-src">${["QR code", ...list(s.sources)].map(x => `<option>${esc(x)}</option>`).join("")}</select></label>
       <label>Campaign (optional)<input type="text" id="qr-c" placeholder="e.g. Nov Insta KG ad" list="dl-camp"><datalist id="dl-camp">${campaignList().map(c => `<option value="${esc(c)}">`).join("")}</datalist></label>
     </div>
-    <div class="qrbox"><div id="qr"></div><div style="flex:1;min-width:0"><div class="hint" id="qr-link" style="word-break:break-all"></div>
+    <div class="qrbox"><div id="qr"></div><div style="flex:1;min-width:0"><div class="hint" id="qr-link" style="overflow-wrap:anywhere"></div>
       <div class="acts" style="margin-top:8px"><button class="btn sm" data-act="qr-copy">Copy link</button><button class="btn sm" data-act="qr-dl">Download QR (PNG)</button><button class="btn sm" data-act="form-test">Open form</button></div></div></div>
     <p class="hint">Use a different source or campaign for each poster or ad. Reports will then show which one brings admissions. For Instagram or Facebook bios, use source "Instagram" or "Facebook".</p>
+  </div>`,
+  vouchers: voucherSettings,
+  visits: () => `<div class="card"><h2>Visits</h2>
+    <div class="form">
+      <div class="full"><span class="hint" style="font-weight:600">Visit days</span><div class="acts" style="margin-top:4px">${DOW.map((d, i) => `<label class="hint" style="flex-direction:row;gap:4px;display:flex;align-items:center"><input type="checkbox" data-vday="${i}" ${s.visitDays.includes(i) ? "checked" : ""}>${d}</label>`).join("")}</div></div>
+      <label>Time slots (comma separated)<input type="text" data-set="visitSlots" value="${esc(s.visitSlots)}"></label>
+      <label>Families per slot<input type="number" min="1" data-set="slotCapacity" value="${esc(s.slotCapacity)}"></label>
+    </div>
+  </div>`,
+  lists: () => `<div class="card"><h2>Lists</h2>
+    <div class="form">
+      ${ta("sources", "Lead sources")}${ta("classes", "Classes")}${ta("lostReasons", "Lost reasons")}${ta("docsList", "Admission documents checklist")}${ta("expenseCats", "Expense categories")}${ta("incomeCats", "Other income categories")}
+      ${ta("jobKeywords", "Job-enquiry keywords", "Enquiries containing these words are flagged as possible job enquiries.")}
+      ${ta("campaigns", "Campaigns", "Name each ad, open day, poster or flyer (comma-separated), e.g. Open Day Jan, Insta KG ad Feb. They appear as choices on every enquiry and in Reports → Campaigns.")}
+      ${ta("marketingSources", "Marketing role sees these sources", "Users with the Marketing role see only enquiries whose source is in this list (view only).")}
+    </div>
+  </div>`,
+  whatsapp: () => `<div class="card"><h2>WhatsApp message templates</h2>
+    <p class="hint">Placeholders: {name} {student} {class} {for_class} {school} {visit} {at_time} {year} {hr_email} {docs_pending}</p>
+    <div class="tpl">${Object.entries(s.tpl).map(([k, v]) => `<label class="hint"><b>${esc(k)}</b><textarea data-tpl="${esc(k)}">${esc(v)}</textarea></label>`).join("")}</div>
+  </div>`,
+  reports: () => `<div class="card"><h2>Report emails</h2>
+    <p class="hint" style="margin-top:0">The Google Sheet emails these reports automatically: <b>daily</b> at about 7:30 AM (yesterday's figures and today's lists) and/or <b>weekly</b> on Monday at 8 AM (last week vs the week before). Choose for each address which reports it gets.</p>
+    ${reportRecipientsEditor(s)}
   </div>
   <div class="card"><h2>Reports</h2>
     <div class="form">
       <label>Average annual fee per child (${esc(s.currency)})<input type="number" min="0" data-set="avgFee" value="${esc(s.avgFee)}" placeholder="used for the fee forecast"></label>
       <label>Lead is "stuck" after (days without a stage change)<input type="number" min="1" data-set="stuckDays" value="${esc(s.stuckDays)}"></label>
     </div>
-  </div>
-  <div class="card" style="grid-column:1/-1"><h2>Report emails</h2>
-    <p class="hint" style="margin-top:0">The Google Sheet emails these reports automatically: <b>daily</b> at about 7:30 AM (yesterday's figures and today's lists) and/or <b>weekly</b> on Monday at 8 AM (last week vs the week before). Choose for each address which reports it gets.</p>
-    ${reportRecipientsEditor(s)}
-  </div>
-  <div class="card"><h2>Visits</h2>
-    <div class="form">
-      <div class="full"><span class="hint" style="font-weight:600">Visit days</span><div class="acts" style="margin-top:4px">${DOW.map((d, i) => `<label class="hint" style="flex-direction:row;gap:4px;display:flex;align-items:center"><input type="checkbox" data-vday="${i}" ${s.visitDays.includes(i) ? "checked" : ""}>${d}</label>`).join("")}</div></div>
-      <label>Time slots (comma separated)<input type="text" data-set="visitSlots" value="${esc(s.visitSlots)}"></label>
-      <label>Families per slot<input type="number" min="1" data-set="slotCapacity" value="${esc(s.slotCapacity)}"></label>
-    </div>
-    <h2 style="margin-top:18px">Lists</h2>
-    <div class="form">
-      ${ta("sources", "Lead sources")}${ta("classes", "Classes")}${ta("lostReasons", "Lost reasons")}${ta("docsList", "Admission documents checklist")}
-      ${ta("jobKeywords", "Job-enquiry keywords", "Enquiries containing these words are flagged as possible job enquiries.")}
-      ${ta("campaigns", "Campaigns", "Name each ad, open day, poster or flyer (comma-separated), e.g. Open Day Jan, Insta KG ad Feb. They appear as choices on every enquiry and in Reports → Campaigns.")}
-      ${ta("marketingSources", "Marketing role sees these sources", "Users with the Marketing role see only enquiries whose source is in this list (view only).")}
-    </div>
-  </div>
-  <div class="card"><h2>Data</h2>
+  </div>`,
+  data: () => `<div class="card"><h2>Data</h2>
     <p class="hint">${syncOn() ? "Data is shared through your Google Sheet and also kept in this browser for offline use." : "Data is saved in this browser on this computer. Download a backup regularly."}</p>
     <div class="acts" style="margin-bottom:14px">
       <button class="btn" data-act="export-xlsx">Export to Excel</button><button class="btn" data-act="export-csv">Export CSV</button>
-      <button class="btn" data-act="backup">Download backup (.json)</button><button class="btn" data-act="restore">Restore backup</button>
+      <button class="btn" data-act="backup">Download backup (.json)</button><button class="btn" data-act="restore">Bring back from a backup…</button>
     </div>
-    <h2>Import from Excel</h2>
+  </div>
+  <div class="card"><h2>Import from Excel</h2>
     <p class="hint">Works with your existing enquiry sheet and with files exported from this app. Numbers already in the system are skipped.</p>
     <label class="hint" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" data-set="swapDates" ${s.swapDates ? "checked" : ""}> Excel dates were typed as day/month (fix swapped dates like 11-Feb → 2-Nov)</label>
     <button class="btn primary" data-act="import">Import Excel / CSV…</button>
-    <h2 style="margin-top:20px">Danger zone</h2>
-    <button class="btn danger" data-act="clear-all">Delete all enquiries</button>
   </div>
-  <div class="card" style="grid-column:1/-1"><h2>WhatsApp message templates</h2>
-    <p class="hint">Placeholders: {name} {student} {class} {for_class} {school} {visit} {at_time} {year} {hr_email} {docs_pending}</p>
-    <div class="tpl">${Object.entries(s.tpl).map(([k, v]) => `<label class="hint"><b>${esc(k)}</b><textarea data-tpl="${esc(k)}">${esc(v)}</textarea></label>`).join("")}</div>
-  </div></div>`;
+  ${binSection()}
+  ${copySection()}
+  <div class="card"><h2>Danger zone</h2>
+    <button class="btn danger" data-act="clear-all">Delete all enquiries</button>
+  </div>`,
+  device: () => `<div class="card"><h2>Reminders on this computer</h2>
+    <p class="hint">Shows a desktop notification with your due follow-ups when the tracker is open, and when new online enquiries arrive.</p>
+    <button class="btn" data-act="notif">${"Notification" in window && Notification.permission === "granted" ? "Reminders are on ✓ (test)" : "Turn on reminders"}</button>
+  </div>
+  <div class="card"><h2>Install on phones</h2>
+    <p class="hint">Open the tracker's web address in Chrome (Android) or Safari (iPhone). Choose <b>Add to Home screen</b>. It then opens like an app, and tapping <b>Call</b> dials the number and then asks you to log the call.</p>
+  </div>`
+  };
+  const tab = sections[ui.setTab] ? ui.setTab : "school";
+  const nav = isMobile()
+    ? `<label class="flabel setpick">Section<select data-ui="setTab">${SETTINGS_TABS.map(([k, l]) => `<option value="${k}" ${k === tab ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>`
+    : `<nav class="setnav" aria-label="Settings sections">${SETTINGS_TABS.map(([k, l]) => `<button type="button" data-act="set-tab" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ""}>${esc(l)}</button>`).join("")}</nav>`;
+  return topbar("Settings") + `<div class="settings">${nav}<div class="setbody ${tab}">${sections[tab]()}</div></div>`;
 }
 function drawQR(){
   const box = $("#qr"), out = $("#qr-link"); if (!box) return;
@@ -1425,88 +1695,153 @@ let ignorePop = 0;
 function pushOverlay(kind){ if (!(history.state && history.state.ov === kind)) history.pushState({ ov: kind }, ""); }
 function popOverlay(kind){
   setTimeout(() => {
+    if (ignorePop) { setTimeout(() => popOverlay(kind), 30); return; }   // a step back is still under way: never take two at once
     const stillOpen = kind === "dlg" ? dlg.open : !!drawerId;
     if (!stillOpen && history.state && history.state.ov === kind) { ignorePop++; history.back(); }
   }, 0);
 }
 window.addEventListener("popstate", () => {
   if (ignorePop) { ignorePop--; return; }
-  if (dlg.open) { dlg.close(); return; }
+  if (dlg.open) { if (leaveDialog()) dlg.close(); else history.pushState({ ov: "dlg" }, ""); return; }
   if (drawerId) closeDrawer(true);
 });
-function openDrawer(id){ if (!drawerId) pushOverlay("drawer"); drawerId = id; renderDrawer(); $("#drawer").classList.add("open"); }
+/* ----- the enquiry popup: header + Overview / History / Admission / Details ----- */
+const DRAWER_TABS = [["overview", "Overview"], ["history", "History"], ["admission", "Admission"], ["details", "Details"]];
+const PHASES = [["New", 0], ["Contacted", 1], ["Visit", 3], ["Application", 5], ["Admitted", 9]];   // [label, first stage rank in the phase]
+const MAIN_PATH = ["New", "Contacted", "Interested", "Visit Scheduled", "Visited", "Application", "Assessment", "Documents", "Fee Paid", "Admitted"];
+const FL = { nextFollowUp: "Next follow-up", visitDate: "Visit date", visitTime: "Visit time", transport: "Transport", sibling: "Sibling at school", assessmentDate: "Assessment date", feePaidDate: "Fee paid date", feeAmount: "Fee amount", assignedTo: "Assigned to" };
+let drawerTab = "overview", drawerWhy = false, drawerList = [], noteDraft = {};
+function openDrawer(id){
+  if (!drawerId) {
+    pushOverlay("drawer");
+    // the families listed on the page behind, so ‹ › can go through them one by one
+    drawerList = [...new Set([...document.querySelectorAll('#main [data-act="open"][data-id]')].map(e => e.dataset.id))];
+  }
+  if (id !== drawerId) { drawerTab = "overview"; drawerWhy = false; }
+  drawerId = id; renderDrawer(); $("#drawer").classList.add("open");
+}
+// after a dialog has closed: wait until its step in the browser history is gone
+const openLater = id => setTimeout(function go(){ if (ignorePop) setTimeout(go, 20); else openDrawer(id); }, 30);
 function closeDrawer(fromPop){ if (!drawerId) return; drawerId = null; $("#drawer").classList.remove("open"); if (fromPop !== true) popOverlay("drawer"); }
+function drawerStep(d){
+  const live = drawerList.filter(id => id === drawerId || db.leads.some(l => l.id === id)), i = live.indexOf(drawerId), to = live[i + d];
+  if (i >= 0 && to) { openDrawer(to); $("#drawer .db").scrollTop = 0; }
+}
+const missingOf = l => l.type !== "Admission" || !isOpen(l) ? [] : [["name", "parent name", l.name], ["kids", "class", classesOf(l)], ["location", "area", l.location], ["source", "source", l.source],
+  ["assignedTo", "counsellor", l.assignedTo], ["sibling", "sibling at school", l.sibling], ["transport", "transport", l.transport]].filter(x => !x[2]);
+function lastContactLine(l){
+  const h = [...l.history].reverse().find(h => h.kind === "followup");
+  if (!h) return `<b>Not contacted yet</b> · enquired ${daysBetween(l.date, todayISO()) || "today"}${daysBetween(l.date, todayISO()) ? " days ago" : ""}`;
+  const n = daysBetween(h.date, todayISO());
+  return `<b>Last contact ${n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`}</b> · ${esc([h.channel, h.outcome, h.by].filter(Boolean).join(" · "))}${h.note ? `<div>${esc(h.note)}</div>` : ""}`;
+}
+function stagePanel(l){
+  const r = MAIN_PATH.includes(l.stage) ? RANK[l.stage] : -1;
+  const cur = r < 0 ? -1 : PHASES.reduce((n, p, i) => r >= p[1] ? i : n, 0);
+  const next = MAIN_PATH[MAIN_PATH.indexOf(l.stage) + 1];
+  const grp = (label, arr) => `<optgroup label="${label}">${arr.map(s => `<option ${s === l.stage ? "selected" : ""}>${s}</option>`).join("")}</optgroup>`;
+  return `<ol class="phases" aria-label="Admission steps">${PHASES.map((p, i) => `<li class="${i < cur ? "done" : i === cur ? "now" : ""}" ${i === cur ? 'aria-current="step"' : ""}>${p[0]}</li>`).join("")}</ol>
+    <div class="stagepick">${r >= 0 && next ? `<button type="button" class="btn sm" data-act="stage" data-id="${l.id}" data-stage="${next}">Move to ${next}</button>` : ""}
+      <label class="hint">Stage <select data-stage-sel="${l.id}">${grp("Admission steps", MAIN_PATH)}${grp("Waiting", ["No Response", "Next Year"])}${grp("Close the enquiry", ["Lost", "Not Reachable", "Invalid", "Closed"])}</select></label></div>`;
+}
 function renderDrawer(){
   const l = db.leads.find(x => x.id === drawerId); if (!l) return closeDrawer();
-  const hist = [...l.history].reverse();
+  const box = $("#drawer .db"), top = box && box.dataset.k === l.id + drawerTab ? box.scrollTop : 0;
+  const hist = [...l.history].reverse(), adm = l.type === "Admission";
   const nr = consecutiveNoAnswer(l);
   const docs = docList(), got = docs.filter(d => l.docs[d]).length;
   const staffOpts = ["", ...staffNames(), l.assignedTo].filter((v, i, a) => a.indexOf(v) === i);
   const slotOpts = ["", ...slotList(), l.visitTime].filter((v, i, a) => a.indexOf(v) === i);
-  const sm = `style="width:auto;padding:3px 6px"`;
-  $("#drawer").innerHTML = `
-  <div class="dh">${avatar(l, true)}<div style="flex:1;min-width:0"><div style="font-size:17px;font-weight:700;letter-spacing:-.01em">${displayName(l)}</div>
-    <div class="hint">${esc(fmtPhone(l.phone) || l.phoneRaw)} · enquired ${fmtDate(l.date)}</div>
-    <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">${chip(l.stage)} ${heatTag(l)} ${l.type !== "Admission" ? `<span class="tag">${esc(l.type)}</span>` : ""}${l.lostReason && !isOpen(l) ? `<span class="tag">${esc(l.lostReason)}</span>` : ""}</div></div>
-    <button class="x" data-act="close-drawer" aria-label="Close">×</button></div>
-  <div class="db">
-    ${isMobile() ? `<div class="acts" style="margin-bottom:12px"><button class="btn sm" data-act="edit" data-id="${l.id}">Edit</button>${l.type === "Admission" ? `<button class="btn sm" data-act="book" data-id="${l.id}">Book visit</button>` : ""}</div>` : `<div class="acts" style="margin-bottom:14px">
-      ${l.phone ? `<a class="btn" href="tel:+${l.phone}" data-act="call" data-id="${l.id}">Call</a><button class="btn wa" data-act="wa" data-id="${l.id}">WhatsApp</button>` : ""}
-      <button class="btn primary" data-act="log" data-id="${l.id}">Log follow-up</button>
-      ${l.type === "Admission" ? `<button class="btn" data-act="book" data-id="${l.id}">Book visit</button>` : ""}
-      <button class="btn" data-act="edit" data-id="${l.id}">Edit</button>
-    </div>`}
-    ${isOverdue(l) ? `<div style="margin-bottom:12px">${overdueBanner(l, false)}</div>` : ""}
-    ${nr >= 3 && isOpen(l) ? `<div class="warnbox" style="margin-bottom:12px">${nr} unanswered attempts in a row. Consider marking as <b>Not Reachable</b>.</div>` : ""}
-    ${possibleDups(l).map(({ x, why }) => `<div class="warnbox" style="margin-bottom:12px">Possible duplicate – ${esc(why)}: <b>${displayName(x)}</b> · ${esc(fmtPhone(x.phone) || x.phoneRaw)} · ${esc(x.stage)} · enquired ${fmtDate(x.date)}
+  const sm = `class="insel"`;
+  const pick = (f, ch, cur, dis) => `<select data-field="${f}" aria-label="${esc(FL[f] || f)}" ${sm} ${dis ? "disabled" : ""}>${ch.map(([a, b]) => `<option value="${esc(a)}" ${(cur || "") === a ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>`;
+  const yn = [["", "Not asked"], ["Yes", "Yes"], ["No", "No"]];
+  const at = drawerList.indexOf(l.id), miss = missingOf(l), heat = heatOf(l);
+  const tabs = DRAWER_TABS.filter(t => adm || t[0] !== "admission");
+  if (!tabs.some(t => t[0] === drawerTab)) drawerTab = "overview";
+  const body = {
+    overview: () => `
+    ${isOverdue(l) ? overdueBanner(l, false) : ""}
+    ${nr >= 3 && isOpen(l) ? `<div class="warnbox">${nr} unanswered attempts in a row. Consider marking as <b>Not Reachable</b>.</div>` : ""}
+    ${possibleDups(l).map(({ x, why }) => `<div class="warnbox">Possible duplicate – ${esc(why)}: <b>${displayName(x)}</b> · ${esc(fmtPhone(x.phone) || x.phoneRaw)} · ${esc(x.stage)} · enquired ${fmtDate(x.date)}
       <div class="acts" style="margin-top:6px"><button class="btn sm" data-act="open" data-id="${x.id}">Open it</button>${can("delete") ? `<button class="btn sm primary" data-act="merge" data-id="${l.id}" data-other="${x.id}">Merge into this one</button>` : ""}${can("edit") ? `<button class="btn sm" data-act="not-dup" data-id="${l.id}" data-other="${x.id}">Not the same family</button>` : ""}</div>
       ${can("delete") ? "" : `<div class="hint">Ask a Manager or the Admin to merge them.</div>`}</div>`).join("")}
+    <div class="note">${lastContactLine(l)}</div>
+    ${miss.length && can("edit") ? `<div class="missing"><span class="hint">Still to ask:</span> ${miss.map(([f, lab]) => `<button type="button" class="fchip" data-act="edit" data-id="${l.id}" data-focus="${f}">+ ${lab}</button>`).join("")}</div>` : ""}
     <dl class="kv">
-      <dt>Children</dt><dd>${l.children.length ? l.children.map(c => `${esc(c.name || "—")}${c.cls ? ` <span class="tag">${esc(c.cls)}</span>` : ""}`).join("<br>") : "—"}${l.academicYear ? `<div class="hint">Academic year ${esc(l.academicYear)}</div>` : ""}</dd>
-      ${l.type === "Admission" ? `<dt>Sibling at school</dt><dd>${l.sibling === "Yes" ? `<span class="tag sib">Yes</span>${l.siblingInfo ? ` ${esc(l.siblingInfo)}` : ""}` : l.sibling === "No" ? "No" : `<span class="muted">Not asked</span>`}</dd>` : ""}
-      <dt>Location</dt><dd>${esc(l.location) || "—"}</dd>
-      <dt>Transport</dt><dd><select data-field="transport" ${sm}>${["", "Yes", "No"].map(v => `<option value="${v}" ${l.transport === v ? "selected" : ""}>${v || "Not asked"}</option>`).join("")}</select></dd>
-      ${l.email ? `<dt>Email</dt><dd><a href="mailto:${esc(l.email)}">${esc(l.email)}</a></dd>` : ""}
-      <dt>Source</dt><dd>${esc(l.source) || "—"}${l.campaign ? ` · <span class="tag">${esc(l.campaign)}</span>` : ""}</dd>
-      <dt>Assigned to</dt><dd><select data-field="assignedTo" ${sm} ${can("assign") ? "" : "disabled"}>${staffOpts.map(v => `<option value="${esc(v)}" ${l.assignedTo === v ? "selected" : ""}>${esc(v) || "Unassigned"}</option>`).join("")}</select></dd>
-      ${l.type !== "Admission" ? `<dt>Follow-up</dt><dd class="muted">Not needed – ${esc(l.type)} enquiry${isOpen(l) && l.type === "Job" ? " (send the HR reply)" : ""}</dd>` : `
-      <dt>Next follow-up</dt><dd>${followLabel(l)} ${isOpen(l) ? `<input type="date" value="${l.nextFollowUp || ""}" data-field="nextFollowUp" ${fuMin()} ${sm}>${l.nextFollowUp ? ` <button class="btn sm" data-act="resched" data-days="none" data-id="${l.id}">Not scheduled</button>` : ""}` : ""}</dd>`}
-      ${l.type !== "Admission" ? "" : `<dt>Visit</dt><dd><input type="date" value="${l.visitDate || ""}" data-field="visitDate" ${sm}> <select data-field="visitTime" ${sm}>${slotOpts.map(v => `<option value="${esc(v)}" ${l.visitTime === v ? "selected" : ""}>${esc(v) || "Any time"}</option>`).join("")}</select></dd>`}
-      <dt>Notes</dt><dd style="white-space:pre-wrap">${esc(l.notes) || "—"}</dd>
+      <dt>Children</dt><dd>${l.children.length ? l.children.map(c => `${esc(c.name || "—")}${c.cls ? ` <span class="tag">${esc(c.cls)}</span>` : ""}`).join("<br>") : "—"}</dd>
+      ${!adm ? `<dt>Follow-up</dt><dd class="muted">Not needed – ${esc(l.type)} enquiry${isOpen(l) && l.type === "Job" ? " (send the HR reply)" : ""}</dd>` : `
+      <dt>Next follow-up</dt><dd>${isOpen(l) ? `<input type="date" value="${l.nextFollowUp || ""}" data-field="nextFollowUp" ${fuMin()} ${sm} aria-label="Next follow-up">${isOverdue(l) ? "" : l.nextFollowUp ? ` <button class="btn sm" data-act="resched" data-days="none" data-id="${l.id}">Not scheduled</button>` : ` <span class="muted">Not scheduled</span>`}` : followLabel(l)}</dd>
+      <dt>Visit</dt><dd><input type="date" value="${l.visitDate || ""}" data-field="visitDate" ${sm} aria-label="Visit date"> ${pick("visitTime", slotOpts.map(v => [v, v || "Any time"]), l.visitTime)}</dd>`}
+      <dt>Assigned to</dt><dd>${pick("assignedTo", staffOpts.map(v => [v, v || "Unassigned"]), l.assignedTo, !can("assign"))}</dd>
+      ${l.notes ? `<dt>Notes</dt><dd style="white-space:pre-wrap">${esc(l.notes)}</dd>` : ""}
     </dl>
-    ${l.type === "Admission" ? `<h3>Admission progress</h3>
+    <h3>Stage</h3>${stagePanel(l)}`,
+    history: () => `
+    ${can("edit") ? `<div class="qnote"><label class="flabel" for="qnote">Quick note</label><textarea id="qnote" placeholder="Saved with today's date. The follow-up date stays the same.">${esc(noteDraft[l.id] || "")}</textarea><button class="btn sm" data-act="note-save" data-id="${l.id}">Save note</button></div>` : ""}
+    ${hist.length ? `<ul class="timeline">${hist.map(h => `<li><div class="when">${fmtDate(h.date)}${h.channel ? ` · ${esc(h.channel)}` : ""}${h.outcome ? ` · <b>${esc(h.outcome)}</b>` : ""}${h.stageTo && h.stageTo !== h.stageFrom && h.kind !== "stage" ? ` · → ${esc(h.stageTo)}` : ""}${h.by ? ` · ${esc(h.by)}` : ""}</div>${h.note ? `<div>${esc(h.note)}</div>` : ""}</li>`).join("")}</ul>` : `<div class="empty">Nothing recorded yet</div>`}`,
+    admission: () => `
+    ${typeof enrolPanel === "function" ? enrolPanel(l) : ""}
     <dl class="kv">
-      <dt>Assessment</dt><dd><input type="date" value="${l.assessmentDate || ""}" data-field="assessmentDate" ${sm}></dd>
-      <dt>Documents</dt><dd><div class="hint" style="margin-bottom:4px">${got} of ${docs.length} received</div>${docs.map(d => `<label class="docck"><input type="checkbox" data-doc="${esc(d)}" ${l.docs[d] ? "checked" : ""}> ${esc(d)}</label>`).join("")}</dd>
-      <dt>Fee paid</dt><dd><input type="date" value="${l.feePaidDate || ""}" data-field="feePaidDate" ${sm}> <input type="text" inputmode="decimal" placeholder="${esc(db.settings.currency)} amount" value="${esc(l.feeAmount)}" data-field="feeAmount" style="width:120px;padding:3px 6px"></dd>
-    </dl>` : ""}
-    <h3>Move to stage</h3>
-    <div class="stagepick">${STAGE_NAMES.map(s => `<button data-act="stage" data-id="${l.id}" data-stage="${s}" style="${s === l.stage ? `background:${STAGE_COLOR[s]};color:#fff;border-color:${STAGE_COLOR[s]}` : ""}">${s}</button>`).join("")}</div>
-    <h3>History</h3>
-    <ul class="timeline">${hist.map(h => `<li><div class="when">${fmtDate(h.date)}${h.channel ? ` · ${esc(h.channel)}` : ""}${h.outcome ? ` · <b>${esc(h.outcome)}</b>` : ""}${h.stageTo && h.stageTo !== h.stageFrom && h.kind !== "stage" ? ` · → ${esc(h.stageTo)}` : ""}${h.by ? ` · ${esc(h.by)}` : ""}</div>${h.note ? `<div>${esc(h.note)}</div>` : ""}</li>`).join("")}</ul>
-    ${can("delete") ? `<div style="margin-top:20px"><button class="btn danger sm" data-act="delete" data-id="${l.id}">Delete enquiry</button></div>` : ""}
-  </div>
+      <dt>Assessment</dt><dd><input type="date" value="${l.assessmentDate || ""}" data-field="assessmentDate" ${sm} aria-label="Assessment date"></dd>
+      <dt>Documents</dt><dd><div class="hint" style="margin-bottom:4px">${got} of ${docs.length} received</div>${docs.map(d => `<label class="docck"><input type="checkbox" data-doc="${esc(d)}" ${l.docs[d] ? "checked" : ""}> ${esc(d)}</label>`).join("")}
+        ${got < docs.length && l.phone && db.settings.tpl["Documents pending"] ? `<button class="btn sm wa" data-act="wa" data-id="${l.id}" data-tpl="Documents pending" style="margin-top:6px">Ask for the missing ${docs.length - got}</button>` : ""}</dd>
+      <dt>Fee paid</dt><dd><input type="date" value="${l.feePaidDate || ""}" data-field="feePaidDate" ${sm} aria-label="Fee paid date"> ${can("leadFee") ? `<input type="text" inputmode="decimal" placeholder="${esc(db.settings.currency)} amount" value="${esc(l.feeAmount)}" data-field="feeAmount" ${sm} style="width:120px" aria-label="Fee amount">` : ""}</dd>
+    </dl>`,
+    details: () => `
+    <dl class="kv">
+      ${adm ? `<dt>Sibling at school</dt><dd>${pick("sibling", yn, l.sibling)}${l.siblingInfo ? ` ${esc(l.siblingInfo)}` : ""}</dd>` : ""}
+      <dt>Transport</dt><dd>${pick("transport", yn, l.transport)}</dd>
+      <dt>Area</dt><dd>${esc(l.location) || "—"}</dd>
+      <dt>Academic year</dt><dd>${esc(l.academicYear) || "—"}</dd>
+      <dt>Email</dt><dd>${l.email ? `<a href="mailto:${esc(l.email)}">${esc(l.email)}</a>` : "—"}</dd>
+      <dt>Source</dt><dd>${esc(l.source) || "—"}${l.campaign ? ` · <span class="tag">${esc(l.campaign)}</span>` : ""}</dd>
+      <dt>Enquired</dt><dd>${fmtDate(l.date)}</dd>
+    </dl>
+    ${can("delete") ? `<div style="margin-top:20px"><button class="btn danger sm" data-act="delete" data-id="${l.id}">Delete enquiry</button></div>` : ""}`
+  };
+  $("#drawer").innerHTML = `
+  <div class="dh">${avatar(l, true)}<div style="flex:1;min-width:0"><div class="dname">${displayName(l)}</div>
+    <div class="hint">${esc(fmtPhone(l.phone) || l.phoneRaw)}${l.phone ? ` <button type="button" class="linkbtn" data-act="copy-phone" data-id="${l.id}">Copy</button>` : ""}</div>
+    <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">${chip(l.stage)} ${heat ? `<button type="button" class="heat ${heat.toLowerCase()} heatbtn" data-act="score-why" aria-expanded="${drawerWhy}">${heat} – why?</button>` : ""} ${!adm ? `<span class="tag">${esc(l.type)}</span>` : ""}${l.lostReason && !isOpen(l) ? `<span class="tag">${esc(l.lostReason)}</span>` : ""}</div></div>
+    ${drawerList.length > 1 && at >= 0 ? `<span class="dstep"><button class="x" data-act="drawer-step" data-d="-1" ${at === 0 ? "disabled" : ""} aria-label="Previous family">‹</button><span class="hint">${at + 1}/${drawerList.length}</span><button class="x" data-act="drawer-step" data-d="1" ${at === drawerList.length - 1 ? "disabled" : ""} aria-label="Next family">›</button></span>` : ""}
+    <button class="x" data-act="close-drawer" aria-label="Close">×</button></div>
+  ${drawerWhy && heat ? `<div class="why"><b>${heat}: ${scoreOf(l)} points</b> <span class="hint">(Hot from 45, Warm from 20)</span><ul>${scoreParts(l).map(([t, n]) => `<li><span>${esc(t)}</span><b>${n > 0 ? "+" : "−"}${Math.abs(n)}</b></li>`).join("")}</ul></div>` : ""}
+  <div class="dacts">${isMobile() ? `<button class="btn sm" data-act="edit" data-id="${l.id}">Edit</button>${adm ? `<button class="btn sm" data-act="book" data-id="${l.id}">Book visit</button>` : ""}` : `
+      ${l.phone ? `<a class="btn" href="tel:+${l.phone}" data-act="call" data-id="${l.id}">Call</a><button class="btn wa" data-act="wa" data-id="${l.id}">WhatsApp</button>` : ""}
+      <button class="btn primary" data-act="log" data-id="${l.id}">Log follow-up</button>
+      ${adm ? `<button class="btn" data-act="book" data-id="${l.id}">Book visit</button>` : ""}
+      <button class="btn" data-act="edit" data-id="${l.id}">Edit</button>`}</div>
+  <nav class="sectabs dtabs" aria-label="Enquiry sections">${tabs.map(([k, t]) => `<button type="button" data-act="drawer-tab" data-tab="${k}" ${k === drawerTab ? 'aria-current="page"' : ""}>${t}${k === "history" && hist.length ? `<span class="cnt">${hist.length}</span>` : ""}</button>`).join("")}</nav>
+  <div class="db" data-k="${l.id + drawerTab}">${body[drawerTab]()}</div>
   ${isMobile() ? `<div class="dfoot">
     ${l.phone ? `<a class="btn" href="tel:+${l.phone}" data-act="call" data-id="${l.id}">${ICON.call} Call</a><button class="btn wa" data-act="wa" data-id="${l.id}">${ICON.wa} WhatsApp</button>` : ""}
     <button class="btn primary" data-act="log" data-id="${l.id}">Log</button></div>` : ""}`;
+  if (top) $("#drawer .db").scrollTop = top;
 }
 
 /* =====================================================================
    DIALOGS
    ===================================================================== */
 const dlg = $("#dlg");
-function showDialog(html){ dlg.innerHTML = html; if (!dlg.open) { pushOverlay("dlg"); dlg.showModal(); } }
-function closeDialog(){ if (dlg.open) dlg.close(); }
-dlg.addEventListener("close", () => popOverlay("dlg"));
+// typed text is never thrown away without asking
+let dlgDirty = false;
+const typedIn = e => { if (e.target.type !== "search" && (e.target.closest("form") || e.target.tagName === "TEXTAREA" || /(^| )br-/.test(e.target.className))) dlgDirty = true; };
+dlg.addEventListener("input", typedIn); dlg.addEventListener("change", typedIn);
+function leaveDialog(){ if (dlgDirty && !confirm("Close without saving? What you entered here will be lost.")) return false; dlgDirty = false; return true; }
+dlg.addEventListener("cancel", e => { if (!leaveDialog()) e.preventDefault(); });
+window.addEventListener("beforeunload", e => { if (dlg.open && dlgDirty || Object.values(noteDraft).some(x => x.trim()) || $("#nosave")) { e.preventDefault(); e.returnValue = ""; } });
+function showDialog(html){ dlgDirty = false; dlg.classList.remove("wide"); dlg.innerHTML = html; if (!dlg.open) { pushOverlay("dlg"); dlg.showModal(); } }
+function closeDialog(){ dlgDirty = false; if (dlg.open) dlg.close(); }
+dlg.addEventListener("close", () => { dlg.classList.remove("wide"); popOverlay("dlg"); });
 const opts = (arr, cur) => arr.map(x => `<option ${x === cur ? "selected" : ""}>${esc(x)}</option>`).join("");
-const kidRow = (k = {}) => `<div class="kid"><input type="text" placeholder="Child's name" value="${esc(k.name)}" class="kid-n"><input type="text" placeholder="Class" list="dl-classes" value="${esc(k.cls)}" class="kid-c"><button type="button" class="x" data-act="rm-kid" title="Remove">×</button></div>`;
+const kidRow = (k = {}) => `<div class="kid" data-kid="${esc(k.id || uid())}"><input type="text" placeholder="Child's name" value="${esc(k.name)}" class="kid-n" aria-label="Child's name"><input type="text" placeholder="Class" list="dl-classes" value="${esc(k.cls)}" class="kid-c" aria-label="Class"><button type="button" class="x" data-act="rm-kid" title="Remove">×</button></div>`;
 
 function leadForm(id, pre){
   const l = id ? db.leads.find(x => x.id === id) : null;
   const s = db.settings, t = todayISO();
   const v = l || Object.assign({ date: t, type: "Admission", stage: "New", nextFollowUp: t, academicYear: s.academicYear, source: "", campaign: "", transport: "",
     assignedTo: focusName() || staffNames()[0] || "", children: [{}], name: "", email: "", location: "", notes: "", visitDate: "", visitTime: "" }, pre || {});
-  if (!v.children || !v.children.length) v.children = [{}];
+  const kids = v.children && v.children.length ? v.children : [{}];
   const sources = [...new Set([...list(s.sources), v.source].filter(Boolean))];
   const staffL = [...new Set(["", ...staffNames(), v.assignedTo || ""])];
   showDialog(`<form method="dialog" id="leadform" novalidate>
@@ -1517,7 +1852,7 @@ function leadForm(id, pre){
     <div class="full" id="dupwarn"></div>
     <label>Parent / contact name<input type="text" name="name" value="${esc(v.name)}"></label>
     <label>Email<input type="email" name="email" value="${esc(v.email)}"></label>
-    <div class="full"><span class="flabel">Children</span><div id="kids">${v.children.map(kidRow).join("")}</div>
+    <div class="full"><span class="flabel">Children</span><div id="kids">${kids.map(kidRow).join("")}</div>
       <button type="button" class="btn sm" data-act="add-kid" style="margin-top:6px">+ Add child</button><datalist id="dl-classes">${list(s.classes).map(c => `<option value="${esc(c)}">`).join("")}</datalist></div>
     <label>Academic year<input type="text" name="academicYear" value="${esc(v.academicYear)}"></label>
     <label>Location / area<input type="text" name="location" value="${esc(v.location)}"></label>
@@ -1569,8 +1904,14 @@ function leadForm(id, pre){
   syncType(); fuState();
   if (pre && typeof markFound === "function") markFound(f, pre);
   setTimeout(() => f.phone.focus(), 30);
+  // choosing a visit date is booking a visit
+  f.visitDate.addEventListener("change", () => { if (f.visitDate.value && f.visitDate.value >= t && (RANK[f.stage.value] ?? 0) < 3 && !CLOSED.has(f.stage.value)) f.stage.value = "Visit Scheduled"; });
+  // only what was changed in this form is written, so a colleague's change to another field stays
+  const snap = () => Object.assign(Object.fromEntries(new FormData(f).entries()), { children: [...f.querySelectorAll(".kid")].map(r => [r.dataset.kid, r.querySelector(".kid-n").value.trim(), normCls(r.querySelector(".kid-c").value)]).filter(k => k[1] || k[2]) });
+  const first = snap();
   f.addEventListener("submit", e => {
     e.preventDefault();
+    if (l && !db.leads.includes(l)) { alert("Someone else deleted this enquiry while you had it open. Copy what you typed if you still need it."); return; }
     const fd = Object.fromEntries(new FormData(f).entries());
     const phone = normPhone(fd.phone);
     if (!phone) { toast("Please enter a phone number"); f.phone.focus(); return; }
@@ -1579,20 +1920,19 @@ function leadForm(id, pre){
       toast("This enquiry is overdue – choose a new follow-up date or “Not scheduled”"); $("#odwarn").scrollIntoView({ block: "center" }); $("#odwarn .warnbox")?.classList.add("pulse"); return;
     }
     if (followed && pastBlocked(fd.nextFollowUp)) { checkPast(); toast(PAST_MSG); f.nextFollowUp.focus(); return; }
-    const children = [...f.querySelectorAll(".kid")].map(r => ({ id: uid(), name: r.querySelector(".kid-n").value.trim(), cls: normCls(r.querySelector(".kid-c").value) })).filter(k => k.name || k.cls);
+    const children = [...f.querySelectorAll(".kid")].map(r => ({ id: r.dataset.kid, name: r.querySelector(".kid-n").value.trim(), cls: normCls(r.querySelector(".kid-c").value) })).filter(k => k.name || k.cls);
     const now = new Date().toISOString();
-    let created = null;
+    let created = null, show = "";
     const data = { date: fd.date || t, name: fd.name.trim(), email: fd.email.trim(), phone, phoneRaw: fd.phone.trim(), children, academicYear: fd.academicYear.trim(),
       location: fd.location.trim(), transport: fd.transport, source: fd.source, campaign: fd.campaign.trim(), type: fd.type,
       sibling: fd.type === "Admission" ? fd.sibling : "", siblingInfo: fd.type === "Admission" && fd.sibling === "Yes" ? fd.siblingInfo.trim() : "",
       assignedTo: can("assign") ? fd.assignedTo : (l ? l.assignedTo : meName()),
       nextFollowUp: followed ? fd.nextFollowUp : "", visitDate: fd.type === "Admission" ? fd.visitDate : "", visitTime: fd.type === "Admission" ? fd.visitTime : "", notes: fd.notes.trim() };
     if (l) {
-      const to = fd.stage;
-      const kidStr = c => (c || []).map(k => (k.name || "") + "/" + (k.cls || "")).join(",");
-      const changed = Object.keys(data).filter(k => k !== "phoneRaw" && (k === "children" ? kidStr(l.children) !== kidStr(data.children) : String(l[k] ?? "") !== String(data[k] ?? "")));
-      if (changed.length) logAct("Enquiry edited", l, "Changed: " + changed.join(", "));
-      Object.assign(l, data); touch(l);
+      const to = fd.stage === first.stage ? l.stage : fd.stage, now2 = snap(), typeNew = fd.type !== first.type || fd.stage !== first.stage || fd.sibling !== first.sibling;
+      for (const k of Object.keys(data)) { const src = k === "phoneRaw" ? "phone" : k; if (J(now2[src]) === J(first[src]) && !(typeNew && ["nextFollowUp", "visitDate", "visitTime", "sibling", "siblingInfo"].includes(k))) delete data[k]; }
+      const what = logDiff_("lead", l, Object.assign({}, l, data));
+      if (what || Object.keys(data).length) { if (what) logAct("Enquiry edited", l, what); Object.assign(l, data); touch(l); }
       if (to !== l.stage) {
         if (to === "Lost") { save(); render(); lostReasonForm([l.id], r => changeStage(l, "Lost", { reason: r })); return; }
         changeStage(l, to, { silent: true });
@@ -1600,19 +1940,15 @@ function leadForm(id, pre){
     } else {
       const dup = db.leads.find(x => x.phone === phone);
       if (dup) {
-        logAct("Repeat enquiry", dup, classesOf({ children }));
-        dup.history.push({ id: uid(), at: now, date: data.date, kind: "note", by: meName(), note: `Repeat enquiry${classesOf({ children }) ? ` for ${classesOf({ children })}` : ""}${data.notes ? ": " + data.notes : ""}` });
-        children.forEach(k => { if (!dup.children.some(c => c.cls === k.cls && (c.name || "") === (k.name || ""))) dup.children.push(k); });
-        if (!isOpen(dup) && dup.stage !== "Admitted") { changeStage(dup, "New", { silent: true }); }
-        dup.nextFollowUp = t; touch(dup); drawerId = dup.id;
+        repeatEnquiry(dup, data); show = dup.id;
       } else {
         const nl = migrateLead(Object.assign({ id: uid(), createdAt: (pre && pre._at) || now, stage: fd.stage, history: [{ id: uid(), at: now, date: data.date, kind: "note", by: meName(), note: pre && pre._found ? "Enquiry captured from a pasted message" : "Enquiry captured" }] }, data));
-        db.leads.push(nl); touch(nl); drawerId = nl.id; created = nl;
+        db.leads.push(nl); touch(nl); show = nl.id; created = nl;
         logAct("Enquiry added", nl, [classesOf(nl), nl.source, nl.assignedTo ? "\u2192 " + nl.assignedTo : ""].filter(Boolean).join(" · "));
       }
     }
-    save(); closeDialog(); render(); if (drawerId) openDrawer(drawerId);
-    toast(l ? "Saved" : "Enquiry added");
+    save(); closeDialog(); render(); if (show) openLater(show);
+    toast(l ? "Saved" : created ? "Enquiry added" : "Added to the family that is already in the list");
     if (created && created.phone && !CLOSED.has(created.stage) && typeof offerFirstReply === "function") setTimeout(() => offerFirstReply(created), 250);
   });
 }
@@ -1665,6 +2001,7 @@ function logForm(id, channel){
   });
   f.visitDate.addEventListener("change", () => { slotSync(); if (f.visitDate.value && (RANK[f.stage.value] ?? 0) < 3 && !CLOSED.has(f.stage.value)) f.stage.value = "Visit Scheduled"; });
   f.visitTime.addEventListener("change", slotSync);
+  const first = { stage: f.stage.value, visitDate: f.visitDate.value, visitTime: f.visitTime.value };
   if (channel === "WhatsApp") { f.outcome.value = "Message sent"; sync(); }
   const checkPast = wirePastCheck(f.next, $("#fuwarn"));
   f.addEventListener("submit", e => {
@@ -1672,10 +2009,13 @@ function logForm(id, channel){
     if (!CLOSED.has(f.stage.value) && pastBlocked(f.next.value)) { checkPast(); toast(PAST_MSG); f.next.focus(); return; }
     const fd = Object.fromEntries(new FormData(f).entries());
     if (fd.stage === "Lost" && !fd.lostReason) { toast("Please choose why this lead was lost"); f.lostReason.focus(); return; }
+    if (!db.leads.includes(l)) { alert("Someone else deleted this enquiry while you had it open. Copy what you typed if you still need it."); return; }
     const now = new Date().toISOString();
-    logAct("Follow-up logged", l, [fd.channel, fd.outcome, fd.stage !== l.stage ? `${l.stage} \u2192 ${fd.stage}` : "", fd.note.trim().slice(0, 100)].filter(Boolean).join(" · "));
+    if (fd.stage === first.stage) fd.stage = l.stage;              // not chosen here: keep what a colleague may have set meanwhile
+    if (fd.visitDate === first.visitDate) fd.visitDate = l.visitDate; if (fd.visitTime === first.visitTime) fd.visitTime = l.visitTime;
+    logAct("Follow-up logged", l, [fd.channel, fd.outcome, fd.stage !== l.stage ? `${l.stage} \u2192 ${fd.stage}` : "", fd.visitDate !== l.visitDate ? `visit ${fd.visitDate ? fmtDate(fd.visitDate) : "removed"}` : "", fd.next && fd.next !== l.nextFollowUp ? `next ${fmtDate(fd.next)}` : "", fd.note.trim().slice(0, 300)].filter(Boolean).join(" · "));
     l.history.push({ id: uid(), at: now, date: fd.date || t, kind: "followup", channel: fd.channel, outcome: fd.outcome, note: fd.note.trim(), stageFrom: l.stage, stageTo: fd.stage, by: meName() });
-    if (fd.stage === "Lost") l.lostReason = fd.lostReason;
+    if (fd.stage === "Lost") l.lostReason = fd.lostReason; else if (!CLOSED.has(fd.stage)) l.lostReason = "";
     if (fd.stage === "Not Reachable" && !l.lostReason) l.lostReason = "No response";
     if (fd.stage === "Fee Paid" && !l.feePaidDate) l.feePaidDate = fd.date || t;
     l.stage = fd.stage; l.visitDate = fd.visitDate; l.visitTime = fd.visitTime; l.nextFollowUp = CLOSED.has(fd.stage) || l.type !== "Admission" ? "" : fd.next;
@@ -1729,7 +2069,7 @@ function bookVisitForm(id, date, time){
   if (pick) $("#bk-q").addEventListener("input", e => { const q = e.target.value.toLowerCase(), qd = q.replace(/\D/g, ""); [...f.lead.options].forEach(o => { const x = db.leads.find(y => y.id === o.value); o.hidden = !!q && !(plainName(x).toLowerCase().includes(q) || (qd.length >= 3 && x.phone.includes(qd))); }); });
   f.addEventListener("submit", e => {
     e.preventDefault();
-    const L = l || db.leads.find(x => x.id === f.lead.value); if (!L) { toast("Choose a family"); return; }
+    const L = l && db.leads.includes(l) ? l : db.leads.find(x => x.id === f.lead?.value); if (!L) { toast("Choose a family"); return; }
     const d = f.date.value, tm = f.time.value;
     if (tm && slotLoad(d, tm, L.id) >= cap && !confirm("That slot is full. Book anyway?")) return;
     L.visitDate = d; L.visitTime = tm;
@@ -1776,6 +2116,7 @@ function bulkStart(ids, tplName){
 }
 function renderBulk(){
   const b = bulk; if (!b) return;
+  while (b.i < b.ids.length && !db.leads.some(x => x.id === b.ids[b.i])) b.i++;      // deleted meanwhile
   const done = b.i >= b.ids.length;
   const l = !done && db.leads.find(x => x.id === b.ids[b.i]);
   showDialog(`<div class="dlg-h"><b>Bulk WhatsApp · ${b.ids.length} families</b><button class="x" data-act="bulk-close">×</button></div>
@@ -1812,10 +2153,10 @@ document.addEventListener("click", async e => {
   const id = el.dataset.id, act = el.dataset.act;
   const lead = id && db.leads.find(x => x.id === id);
   if (el.tagName === "A" && el.getAttribute("href") === "#") e.preventDefault();
-  if (!can("edit") && EDIT_ACTS.has(act)) { e.preventDefault(); toast("Your role is view-only"); return; }
+  if (EDIT_ACTS.has(act) && !can("edit") || ADD_ACTS.has(act) && !can("leadAdd") || own(ACT_NEEDS, act) && !can(ACT_NEEDS[act])) { e.preventDefault(); toast("Your role can't do this"); return; }
   if (act === "theme") { applyTheme(el.dataset.t); return; }
   if (act === "fresched") {           // quick date buttons inside a form
-    if (!can("edit")) return;
+    if (!can("edit") && !can("leadAdd")) return;
     const form = el.closest("form"), input = form && (form.elements.nextFollowUp || form.elements.next);
     if (!input) return;
     input.value = reschedDate(el.dataset.days);
@@ -1834,26 +2175,39 @@ document.addEventListener("click", async e => {
   }
   if (typeof pasteAction === "function" && pasteAction(act, el)) return;
   if (typeof reportAction === "function" && reportAction(act, el)) return;
+  if (roleAction(act, el) || voucherAction(act, el)) return;
+  if (typeof schoolAction === "function" && schoolAction(act, el)) return;
   switch (act) {
-    case "nav": ui.view = el.dataset.view; closeDrawer(); render(); window.scrollTo(0, 0); break;
-    case "goto": Object.assign(ui, { stage: "", source: "", q: "", owner: "", heat: "" }, JSON.parse(el.dataset.f)); ui.view = "leads"; render(); break;
+    case "nav": ui.view = el.dataset.view;
+      if (ui.view === "followups") { ui.fuTab = el.dataset.fu || ""; if (el.dataset.fu) clearFilters("fu_", FILTER_KEYS); }
+      closeDrawer(); render(); window.scrollTo(0, 0); break;
+    case "goto": clearFilters("", FILTER_KEYS); ui.leadTab = "all"; Object.assign(ui, JSON.parse(el.dataset.f));
+      if (el.dataset.period != null && ui.range !== "all") ui.from = db.leads.filter(inRange).map(l => l.date).sort()[0] || todayISO();   // the list covers the same period as the tile
+      ui.view = "leads"; render(); break;
     case "new": leadForm(); break;
-    case "edit": leadForm(id); break;
+    case "edit": leadForm(id);
+      if (el.dataset.focus) { const f = el.dataset.focus === "kids" ? $("#kids .kid-c") : $("#leadform").elements[el.dataset.focus]; if (f) { f.scrollIntoView({ block: "center" }); f.focus(); } }
+      break;
+    case "drawer-tab": drawerTab = el.dataset.tab; renderDrawer(); $("#drawer [aria-current=page]")?.focus(); break;
+    case "drawer-step": drawerStep(+el.dataset.d); break;
+    case "score-why": drawerWhy = !drawerWhy; renderDrawer(); $("#drawer .heatbtn")?.focus(); break;
+    case "copy-phone": navigator.clipboard?.writeText("+" + lead.phone).then(() => toast("Number copied"), () => toast("Could not copy")); break;
+    case "note-save": {
+      const note = $("#qnote").value.trim(); if (!note) { toast("Write a note first"); $("#qnote").focus(); break; }
+      lead.history.push({ id: uid(), at: new Date().toISOString(), date: todayISO(), kind: "note", by: meName(), note });
+      delete noteDraft[id]; logAct("Note added", lead, note.slice(0, 500)); touch(lead); save(); render(); toast("Note saved"); break; }
     case "open": openDrawer(id); break;
-    case "open-dup": closeDialog(); openDrawer(id); break;
-    case "rule-reset": if (!can("users")) break;
-      { const rr = Object.assign({}, db.settings.roleRules); delete rr[el.dataset.role]; db.settings.roleRules = rr; }
-      logAct("Role rules changed", null, `${el.dataset.role}: back to the standard rules`); settingsChanged(); render(); break;
+    case "open-dup": if (leaveDialog()) { closeDialog(); openLater(id); } break;
     case "merge": {
       const other = db.leads.find(x => x.id === el.dataset.other); if (!other || !can("delete")) break;
-      if (!confirm(`Merge ${plainName(other)} (${fmtPhone(other.phone)}) into ${plainName(lead)}?\n\nIts children, history, notes and documents move here and the duplicate record is deleted. This cannot be undone.`)) break;
+      if (!confirm(`Merge ${plainName(other)} (${fmtPhone(other.phone)}) into ${plainName(lead)}?\n\nIts children, history, notes and documents move here and the duplicate record is deleted. The duplicate can be brought back in Settings → Data.`)) break;
       mergeLeads(lead, other); render(); openDrawer(lead.id); toast("Merged"); break; }
     case "not-dup": {
       const other = db.leads.find(x => x.id === el.dataset.other); if (!other) break;
       lead.notDup = [...(lead.notDup || []), other.id]; logAct("Marked as different family", lead, plainName(other));
       touch(lead); save(); renderDrawer(); break; }
     case "close-drawer": closeDrawer(); break;
-    case "close-dlg": closeDialog(); break;
+    case "close-dlg": if (leaveDialog()) closeDialog(); break;
     case "log": logForm(id); break;
     case "call": setTimeout(() => logForm(id, "Call"), 400); break;
     case "wa": waForm(id, el.dataset.tpl); break;
@@ -1879,21 +2233,21 @@ document.addEventListener("click", async e => {
       lead.stage = "Interested"; lead.visitDate = ""; lead.visitTime = ""; lead.nextFollowUp = todayISO(); touch(lead); save(); render(); toast("No-show recorded – call to reschedule"); break;
     case "cal": ui.calWeek = el.dataset.d === "0" ? 0 : ui.calWeek + +el.dataset.d; render(); break;
     case "qnext": { const f = el.closest("form"); f.next.value = el.dataset.days ? addDays(todayISO(), +el.dataset.days) : ""; f.next.dispatchEvent(new Event("input")); break; }
-    case "snooze": logAct("Follow-up moved", lead, "to tomorrow"); lead.nextFollowUp = addDays(todayISO(), 1); touch(lead); save(); render(); toast("Moved to tomorrow"); break;
+    case "snooze": logAct("Follow-up moved", lead, `${lead.nextFollowUp ? fmtDate(lead.nextFollowUp) : "Not scheduled"} → ${fmtDate(addDays(todayISO(), 1))}`); lead.nextFollowUp = addDays(todayISO(), 1); touch(lead); save(); render(); toast("Moved to tomorrow"); break;
     case "stage": changeStage(lead, el.dataset.stage); break;
     case "to-adm": logAct("Type changed", lead, "Job \u2192 Admission"); lead.type = "Admission"; changeStage(lead, "New", { silent: true }); lead.nextFollowUp = todayISO(); touch(lead); save(); render(); toast("Moved to admission enquiries"); break;
     case "to-job": logAct("Type changed", lead, "Admission \u2192 Job"); lead.type = "Job"; touch(lead); save(); render(); toast("Moved to job enquiries"); break;
     case "mark-job": { const f = $("#leadform"); f.type.value = "Job"; f.type.dispatchEvent(new Event("change")); break; }
     case "add-kid": $("#kids").insertAdjacentHTML("beforeend", kidRow()); break;
-    case "rm-kid": { const rows = document.querySelectorAll("#kids .kid"); if (rows.length > 1) el.closest(".kid").remove(); else el.closest(".kid").querySelectorAll("input").forEach(i => i.value = ""); break; }
-    case "delete": if (confirm("Delete this enquiry permanently? This cannot be undone.")) { logAct("Enquiry deleted", lead, fmtPhone(lead.phone)); db.leads = db.leads.filter(x => x.id !== id); db.dirty = db.dirty.filter(x => x !== id); db.deletedQ.push(id); closeDrawer(); save(); render(); toast("Deleted"); } break;
+    case "rm-kid": { const rows = document.querySelectorAll("#kids .kid"); dlgDirty = true; if (rows.length > 1) el.closest(".kid").remove(); else el.closest(".kid").querySelectorAll("input").forEach(i => i.value = ""); break; }
+    case "delete": if (lead && confirm("Delete this enquiry? The Admin can bring it back in Settings → Data → Deleted records.")) { logAct("Enquiry deleted", lead, [fmtPhone(lead.phone), lead.stage, classesOf(lead)].filter(Boolean).join(" · ")); dropLead(lead); closeDrawer(); save(); render(); toast("Deleted"); } break;
     case "sel": e.stopPropagation(); if (el.checked) sel.add(id); else sel.delete(id); render(); break;
     case "sel-all": { const L = filteredLeads(); if (el.checked) L.forEach(l => sel.add(l.id)); else L.forEach(l => sel.delete(l.id)); render(); break; }
     case "sel-clear": sel.clear(); render(); break;
     case "bulk-sel": bulkStart([...sel]); break;
     case "bulk-ids": bulkStart(el.dataset.ids.split(","), el.dataset.tpl); break;
     case "bulk-send": {
-      const l = db.leads.find(x => x.id === bulk.ids[bulk.i]);
+      const l = db.leads.find(x => x.id === bulk.ids[bulk.i]); if (!l) { bulk.i++; renderBulk(); break; }
       const msg = fillTpl(bulk.text, l);
       window.open(waLink(l.phone, msg), "_blank", "noopener");
       l.history.push({ id: uid(), at: new Date().toISOString(), date: todayISO(), kind: "followup", channel: "WhatsApp", outcome: "Message sent", note: `Bulk message (${bulk.tplName})`, by: meName() }); logAct("WhatsApp sent", l, `Bulk: ${bulk.tplName}`);
@@ -1910,41 +2264,53 @@ document.addEventListener("click", async e => {
       if (Notification.permission === "granted") { notifyDue(true); break; }
       Notification.requestPermission().then(p => { if (p === "granted") { notifyDue(true); toast("Reminders turned on"); } else toast("Notifications were blocked in the browser"); render(); });
       break;
-    case "export-xlsx": exportXLSX(); logAct("Exported", null, `Excel, ${db.leads.length} enquiries`); save(); break;
-    case "export-csv": exportCSV(); logAct("Exported", null, `CSV, ${db.leads.length} enquiries`); save(); break;
-    case "backup": logAct("Backup downloaded", null, `${db.leads.length} enquiries`); save(); download(`enquiry-backup-${todayISO()}.json`, new Blob([JSON.stringify({ leads: db.leads, settings: db.settings }, null, 1)], { type: "application/json" })); break;
+    case "export-xlsx": case "export-csv": {          // on the Enquiries page: the list as it is filtered
+      const rows = exportRows(ui.view === "leads" ? filteredLeads() : db.leads), n = act === "export-csv" ? exportCSV(rows) : exportXLSX(rows);
+      if (n) { logAct("Exported", null, `${act === "export-csv" ? "CSV" : "Excel"}, ${n} enquiries${ui.view === "leads" && n < db.leads.length ? ` (filtered, of ${db.leads.length})` : ""}`); save(); } break; }
+    case "backup": backupFile(); logAct("Backup downloaded", null, `${db.leads.length} enquiries, ${db.recs.length} school records`); save(); render(); break;
+    case "bin": binCache = null; ui.binOpen = true; loadBin(); break;
+    case "unbin": unbin(el); break;
+    case "copy-show": case "copy-all": case "copy-back":
+      if (act === "copy-back" && !confirm("Bring back everything that is missing in the Google Sheet from the Firebase copy? Nothing is removed, and what was deleted on purpose stays deleted.")) break;
+      copyCache = { loading: true }; render();
+      try { await sendAll(); if (act === "copy-back") { const r = await api("copyBack"); toast(r.total ? `${r.total} records brought back` : "Nothing was missing"); syncState.since = ""; pull.n = 0; await pull(true); } copyCache = await api(act === "copy-all" ? "copyAll" : "copyStatus"); }
+      catch(e){ copyCache = { error: e.message, on: true, rows: [] }; }
+      if (ui.view === "settings") render(); break;
     case "restore": $("#f-restore").click(); break;
     case "import": $("#f-import").click(); break;
     case "clear-all":
-      if (confirm(`Delete ALL ${db.leads.length} enquiries${syncOn() ? " from the shared Google Sheet for everyone" : " from this browser"}? Download a backup first. This cannot be undone.`)) {
-        logAct("All enquiries deleted", null, `${db.leads.length} enquiries`); db.deletedQ.push(...db.leads.map(l => l.id)); db.leads = []; db.dirty = []; save(); render(); toast("All enquiries deleted");
+      if (confirm(`Delete ALL ${db.leads.length} enquiries${syncOn() ? " from the shared Google Sheet for everyone" : " from this browser"}? A backup file is downloaded first.`) && prompt("To be sure, type DELETE") === "DELETE") {
+        backupFile("before-delete-all"); logAct("All enquiries deleted", null, `${db.leads.length} enquiries`); db.deletedQ.push(...db.leads.map(l => l.id)); db.leads = []; db.dirty = []; db.base = {}; sel.clear(); save(); render(); toast("All enquiries deleted");
       } break;
+    case "set-tab": ui.setTab = el.dataset.tab; render(); window.scrollTo(0, 0); $(".setnav [aria-current]")?.focus(); break;
     case "sync-connect": connectServer($("#sync-url").value); break;
-    case "sync-now": await pull(); await flush(); toast("Synced"); break;
+    case "sync-now": await pull(); await sendAll(); toast(syncState.status === "error" ? `Not synced: ${syncState.msg}` : unsent() ? `${unsent()} changes are still waiting` : "Synced"); break;
     case "logout": closeDialog(); logout(); break;
     case "change-pw": passwordForm(); break;
     case "login-local":
       if (confirm("Use the tracker on this device only, without signing in? Enquiries will not be shared with other staff. You can connect again from Settings.")) {
-        local.syncUrl = ""; local.session = null; saveLocal(); hideLogin(); setSync("local"); render();
+        local.syncUrl = ""; local.session = null; saveLocal(); db.cacheUser = ""; db.settingsDirty = false; learn(); save(); hideLogin(); setSync("local"); render();
       } break;
     case "more": moreSheet(); break;
     case "nav-close": closeDialog(); ui.view = el.dataset.view; closeDrawer(); render(); window.scrollTo(0, 0); break;
+    case "section": ui[el.dataset.k] = el.dataset.v; render(); window.scrollTo(0, 0); $(".sectabs [aria-current]")?.focus(); break;
+    case "filter-clear": clearFilters(el.dataset.pre, el.dataset.keys.split(",")); render(); break;
     case "toggle-filters": ui.filtersOpen = !ui.filtersOpen; render(); break;
     case "open-act": if (db.leads.some(l => l.id === id)) openDrawer(id); else toast("That enquiry is no longer available"); break;
-    case "act-refresh": actCache.key = ""; actCache.rows = null; render(); break;
+    case "act-refresh": actCache = { key: "", rows: null, loading: false, error: "" }; render(); break;
     case "act-export": {
-      const rows = (activityRows() || []).map(r => ({ When: new Date(r.at).toLocaleString(), User: r.user, Action: r.type, Enquiry: r.lead, Details: r.details }));
+      const rows = activityShown(activityRows() || []).map(r => ({ When: new Date(r.at).toLocaleString(), User: r.user, Action: r.type, Enquiry: r.lead, Details: r.details }));
       if (!rows.length) { toast("Nothing to export"); break; }
-      if (typeof XLSX !== "undefined") { const ws = XLSX.utils.json_to_sheet(rows), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Activity"); XLSX.writeFile(wb, `activity-log-${todayISO()}.xlsx`); }
+      if (typeof XLSX !== "undefined") { const ws = XLSX.utils.json_to_sheet(rows), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Activity"); XLSX.writeFile(wb, `activity-log-${todayISO()}.xlsx`); } else { toast("Excel export needs an internet connection"); break; }
       logAct("Exported", null, `Activity log, ${rows.length} entries`); save(); break; }
     case "user-edit": userForm(el.dataset.u); break;
     case "rr-add": db.settings.reportRecipients = [...(db.settings.reportRecipients || []), { email: "", freq: "daily", sections: ["all"] }]; settingsChanged(); render(); setTimeout(() => { const ins = document.querySelectorAll('[data-rr="email"]'); ins[ins.length - 1]?.focus(); }, 30); break;
-    case "rr-del": { const R = (db.settings.reportRecipients || []).slice(); const gone = R.splice(+el.dataset.i, 1)[0]; db.settings.reportRecipients = R; logAct("Report email removed", null, gone && gone.email); settingsChanged(); render(); break; }
+    case "rr-del": { const R = (db.settings.reportRecipients || []).slice(); const gone = R.splice(+el.dataset.i, 1)[0]; if (gone && gone.email && !confirm(`Stop sending reports to ${gone.email}?`)) break; db.settings.reportRecipients = R; settingsChanged(); render(); break; }
     case "rr-test": {
       const r = (db.settings.reportRecipients || [])[+el.dataset.i];
       if (!r || !r.email) { toast("Enter the email address first"); break; }
       el.disabled = true; el.textContent = "Sending…";
-      try { await flush(); await api("sendTestReport", { email: r.email, freq: r.freq === "weekly" ? "weekly" : "daily", sections: r.sections }); toast(`Test report sent to ${r.email}`); logAct("Test report sent", null, r.email); save(); }
+      try { await sendSettings(); await api("sendTestReport", { email: r.email, freq: r.freq === "weekly" ? "weekly" : "daily", sections: r.sections }); toast(`Test report sent to ${r.email}`); logAct("Test report sent", null, r.email); save(); }
       catch (err) { alert("Could not send: " + err.message); }
       el.disabled = false; el.textContent = "Send test"; break; }
     case "qr-copy": { const t = $("#qr-link").textContent; if (t.startsWith("http")) navigator.clipboard?.writeText(t).then(() => toast("Link copied")); break; }
@@ -1960,13 +2326,14 @@ document.addEventListener("click", async e => {
 });
 document.addEventListener("input", e => {
   const el = e.target;
-  if (el.dataset.ui === "q" || el.dataset.ui === "actQ") {
+  if (el.dataset.ui && el.type === "search") {
     const k = el.dataset.ui; ui[k] = el.value;
     clearTimeout(render.searchT);   // redraw once typing pauses, not on every key press
     render.searchT = setTimeout(() => { const pos = document.activeElement === el ? el.selectionStart : null; render(); const n = document.querySelector(`[data-ui="${k}"]`); if (n && pos != null) { n.focus(); n.setSelectionRange(pos, pos); } }, 150);
     return;
   }
-  if (el.dataset.set && el.type !== "checkbox") { db.settings[el.dataset.set] = el.type === "number" ? +el.value : el.value; settingsChanged(); if (el.dataset.set === "schoolName") $("#brand").innerHTML = `${esc(el.value)}<small>Admission enquiries</small>`; if (el.dataset.set === "formUrl") drawQR(); }
+  if (el.dataset.set && el.type !== "checkbox") { db.settings[el.dataset.set] = el.type === "number" ? +el.value : el.value; settingsChanged(); if (el.dataset.set === "schoolName") $("#brand").innerHTML = `${esc(el.value)}<small>Admissions &amp; school</small>`; if (el.dataset.set === "formUrl") drawQR(); }
+  if (el.id === "qnote") { noteDraft[drawerId] = el.value; return; }
   if (el.dataset.tpl) { db.settings.tpl[el.dataset.tpl] = el.value; settingsChanged(); }
   if (el.dataset.rr === "email") rrUpdate(el);
   if (el.dataset.seat != null) { const v = parseInt(el.value, 10); if (v > 0) db.settings.seats[el.dataset.seat] = v; else delete db.settings.seats[el.dataset.seat]; settingsChanged(); }
@@ -1976,17 +2343,11 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", e => {
   const el = e.target;
-  if (!can("edit") && (el.dataset.field || el.dataset.doc || el.dataset.bulk || el.dataset.prob != null || el.dataset.seat != null || el.dataset.target != null)) { toast("Your role is view-only"); render(); return; }
+  if (!can("edit") && (el.dataset.field || el.dataset.doc || el.dataset.bulk)) { toast("Your role is view-only"); render(); return; }
+  if (el.dataset.bulk === "assign" && !can("assign")) return;
   if (typeof reportChange === "function" && reportChange(el)) return;
-  if (el.dataset.roleRule && can("users")) {
-    const r = el.dataset.roleRule, p = el.dataset.rulePerm, cur = new Set(permsOf(r));
-    if (el.checked) cur.add(p); else cur.delete(p);
-    db.settings.roleRules = Object.assign({}, db.settings.roleRules, { [r]: PERMS.map(x => x[0]).filter(x => cur.has(x)) });
-    logAct("Role rules changed", null, `${r}: ${el.checked ? "can now" : "can no longer"} ${(PERMS.find(x => x[0] === p) || [, p])[1]}`);
-    settingsChanged(); render(); return;
-  }
   if (el.dataset.rr) { rrUpdate(el); if (el.dataset.rr !== "email") render(); return; }
-  if (el.dataset.ui && el.dataset.ui !== "q" && el.dataset.ui !== "actQ") { ui[el.dataset.ui] = el.value; render(); return; }
+  if (el.dataset.ui && el.type !== "search") { ui[el.dataset.ui] = el.value; render(); return; }
   if (el.dataset.set) { db.settings[el.dataset.set] = el.type === "checkbox" ? el.checked : el.type === "number" ? +el.value : el.value; settingsChanged(); if (["counsellors", "classes", "visitSlots"].includes(el.dataset.set)) renderBadges(); }
   if (el.dataset.vday != null) { const d = +el.dataset.vday; db.settings.visitDays = el.checked ? [...new Set([...db.settings.visitDays, d])].sort() : db.settings.visitDays.filter(x => x !== d); settingsChanged(); }
   if (el.dataset.seat != null || el.dataset.target != null) render();
@@ -1996,18 +2357,22 @@ document.addEventListener("change", e => {
   if (el.dataset.bulk) {
     const v = el.value; if (!v) return;
     const leads = [...sel].map(id => db.leads.find(l => l.id === id)).filter(Boolean);
-    if (el.dataset.bulk === "assign") { leads.forEach(l => { l.assignedTo = v; touch(l); logAct("Assigned", l, v); }); save(); toast(`Assigned ${leads.length} to ${v}`); render(); }
+    if (el.dataset.bulk === "assign") { leads.forEach(l => { if (l.assignedTo === v) return; logAct("Assigned", l, `${l.assignedTo || "Unassigned"} → ${v}`); l.assignedTo = v; touch(l); }); save(); toast(`Assigned ${leads.length} to ${v}`); render(); }
     if (el.dataset.bulk === "stage") {
       if (v === "Lost") lostReasonForm(leads.map(l => l.id), r => { leads.forEach(l => changeStage(l, v, { silent: true, reason: r })); save(); render(); toast(`${leads.length} marked lost`); });
       else { leads.forEach(l => changeStage(l, v, { silent: true })); save(); render(); toast(`Moved ${leads.length} to ${v}`); }
     }
     el.value = "";
   }
+  if (el.dataset.stageSel) {
+    const l = db.leads.find(x => x.id === el.dataset.stageSel), v = el.value; el.value = l.stage;   // stays put if the "why lost" question is cancelled
+    if (can("edit")) changeStage(l, v); return;
+  }
   if (el.dataset.field && drawerId) {
     const l = db.leads.find(x => x.id === drawerId); const f = el.dataset.field;
     if (f === "nextFollowUp" && isOpen(l) && pastBlocked(el.value)) { toast(PAST_MSG); el.value = l.nextFollowUp || ""; return; }
-    const FL = { nextFollowUp: "Next follow-up", visitDate: "Visit date", visitTime: "Visit time", transport: "Transport", assessmentDate: "Assessment date", feePaidDate: "Fee paid date", feeAmount: "Fee amount" };
-    logAct(f === "assignedTo" ? "Assigned" : "Details updated", l, f === "assignedTo" ? (el.value || "Unassigned") : `${FL[f] || f}: ${el.value || "cleared"}`);
+    if ((l[f] || "") === el.value) return;
+    logAct(f === "assignedTo" ? "Assigned" : "Details updated", l, f === "assignedTo" ? `${l.assignedTo || "Unassigned"} → ${el.value || "Unassigned"}` : logStep_(FL[f] || f, l[f], el.value));
     l[f] = el.value;
     if ((f === "visitDate" || f === "visitTime") && l.visitDate) {
       if (l.visitTime && slotLoad(l.visitDate, l.visitTime, l.id) >= (+db.settings.slotCapacity || 1)) toast("Note: that visit slot is already full");
@@ -2025,23 +2390,85 @@ document.addEventListener("change", e => {
   }
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && drawerId && !dlg.open) closeDrawer(); });
-dlg.addEventListener("click", e => { if (e.target === dlg) { if (bulk) { bulk = null; sel.clear(); render(); } closeDialog(); } });
+dlg.addEventListener("click", e => { if (e.target === dlg && leaveDialog()) { if (bulk) { bulk = null; sel.clear(); render(); } closeDialog(); } });
 $("#f-import").addEventListener("change", e => { const f = e.target.files[0]; if (f) readWorkbook(f); e.target.value = ""; });
 $("#f-restore").addEventListener("change", e => {
   const f = e.target.files[0]; if (!f) return;
   f.text().then(txt => {
-    const d = JSON.parse(txt); if (!Array.isArray(d.leads)) throw new Error("Not a backup file");
-    if (!confirm(`Replace current data (${db.leads.length} enquiries) with the backup (${d.leads.length} enquiries)?`)) return;
-    db.deletedQ.push(...db.leads.map(l => l.id).filter(id => !d.leads.some(x => x.id === id)));
-    db.leads = d.leads.map(migrateLead); db.settings = mergeSettings(d.settings);
-    db.leads.forEach(l => touch(l)); logAct("Backup restored", null, `${d.leads.length} enquiries`); settingsChanged(); render(); toast("Backup restored");
+    const d = JSON.parse(txt); if (!d || !Array.isArray(d.leads)) throw new Error("Not a backup file");
+    restoreForm(d, f.name);
   }).catch(err => alert("Restore failed: " + err.message));
   e.target.value = "";
 });
 
+/* ---------- bringing things back: from a backup file, or from the deleted records ----------
+   Nothing that was added after the backup is ever removed. */
+function restoreForm(d, file){
+  const L = d.leads.filter(l => l && l.id).map(migrateLead), R = (Array.isArray(d.recs) ? d.recs : []).filter(x => x && x.id && x.kind);
+  const strip = x => { const y = Object.assign({}, x); delete y.updatedAt; return J(y); }, M = new Map(db.leads.map(l => [l.id, l])), K = new Set(db.recs.map(r => r.id));
+  const miss = L.filter(l => !M.has(l.id)), diff = L.filter(l => M.has(l.id) && strip(M.get(l.id)) !== strip(l)), recs = R.filter(x => !K.has(x.id) && !(x.kind === "txn" && syncOn()));
+  formDialog("Bring back from a backup", `<p class="full" style="margin:0">Backup ${d.savedAt ? `of ${fmtDate(isoOf(new Date(d.savedAt)))}` : esc(file)}: ${L.length} enquiries, ${R.length} school records. Nothing that is in the app now is removed. A new backup is downloaded first.</p>
+    <label class="full rowck"><input type="checkbox" name="miss" value="1" ${miss.length || recs.length ? "checked" : "disabled"}> Bring back what is missing now (enquiries: ${miss.length}, school records: ${recs.length})</label>
+    <label class="full rowck"><input type="checkbox" name="diff" value="1" ${diff.length ? "" : "disabled"}> Put enquiries that changed since then back to how they were (${diff.length})</label>
+    <label class="full rowck"><input type="checkbox" name="set" value="1" ${d.settings ? "" : "disabled"}> Put the settings and roles back to how they were</label>`, "Bring back", v => {
+    if (!v.miss && !v.diff && !v.set) return miss.length || recs.length || diff.length ? "Tick at least one." : "Everything in this backup is already in the app.";
+    backupFile("before-restore");
+    if (v.miss) { miss.forEach(l => { db.leads.push(l); db.deletedQ = db.deletedQ.filter(x => x !== l.id); db.restored.push(l.id); touch(l); }); recs.forEach(x => saveRec(x)); }
+    if (v.diff) diff.forEach(l => { const cur = M.get(l.id); keepBase(l.id); into(cur, Object.assign({}, l, { updatedAt: cur.updatedAt })); touch(cur); });
+    logAct("Backup restored", null, [file, v.miss && `${miss.length} missing enquiries and ${recs.length} school records brought back`, v.diff && `${diff.length} enquiries put back`, v.set && "settings put back"].filter(Boolean).join(" · "));
+    if (v.set) { db.settings = mergeSettings(d.settings); settingsChanged(); }
+    save(); closeDialog(); render(); toast("Backup restored");
+  });
+}
+// the second copy, which the Google script keeps in Firebase
+let copyCache = null;
+function copySection(){
+  if (!syncOn()) return "";
+  const c = copyCache, names = { lead: "Enquiries", student: "Students", staff: "Teachers & staff", feeplan: "Fee structures", bill: "Student fees", account: "Accounts", txn: "Payments", asset: "Voucher images" };
+  const at = c && c.last ? new Date(c.last) : null;
+  return `<div class="card"><h2>Second copy in Firebase</h2><p class="hint">Every change is also stored in a locked Firebase database, with every earlier version. Only the school's Google script can open it.</p>
+    ${!c ? `<button class="btn" data-act="copy-show">Check the copy</button>` : c.loading ? `<div class="empty">Checking…</div>` : /Unknown action/.test(c.error || "") ? `<div class="note">The Google script needs to be updated first.</div>` : !c.on ? `<div class="note">Firebase is not connected yet.</div>`
+      : `${c.error ? `<div class="warnbox">${esc(c.error)}</div>` : c.waiting ? `<div class="note">Some changes are waiting. They are sent within the hour.</div>` : ""}
+        ${at ? `<p>Last copied: <b>${fmtDate(isoOf(at))} ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</b></p>` : ""}
+        ${(c.rows || []).length ? tbl(["", "Google Sheet", "Firebase", ""], c.rows.map(r => [names[r.kind] || esc(r.kind), r.sheet, r.copy, r.missing ? `<span class="due-over">${r.missing} not copied</span>` : r.copy > r.sheet ? `<span class="due-over">${r.copy - r.sheet} missing in the sheet</span>` : `<span class="delta good">Complete</span>`])) : ""}
+        <div class="acts" style="margin-top:12px"><button class="btn" data-act="copy-show">Check again</button><button class="btn" data-act="copy-all">Copy everything now</button><button class="btn" data-act="copy-back">Bring back what is missing</button></div>`}</div>`;
+}
+let binCache = null;
+async function loadBin(){
+  if (!syncOn()) binCache = db.bin.map((x, i) => Object.assign({ row: i }, x)).reverse().slice(0, 500);
+  else { render(); try { await sendAll(); binCache = (await api("bin")).rows; } catch(e){ binCache = { error: e.message }; } }
+  if (ui.view === "settings") render();
+}
+function binSection(){
+  const kinds = { lead: "Enquiry", student: "Student", staff: "Staff", feeplan: "Fee structure", bill: "Student fees", account: "Account", asset: "Picture" };
+  return `<div class="card"><h2>Deleted records</h2><p class="hint">Everything that is deleted is kept${syncOn() ? " in the Google Sheet (sheet “Deleted”)" : ", up to the latest 500"}, so you can bring it back. ${syncOn() ? "To remove a family's data for good, also delete its row in that sheet." : ""}</p>
+    ${!ui.binOpen ? `<button class="btn" data-act="bin">Show deleted records</button>` : !binCache ? `<div class="empty">Loading…</div>` : binCache.error ? `<div class="warnbox">Could not load: ${esc(binCache.error)}</div>` : !binCache.length ? `<div class="empty">Nothing was deleted.</div>`
+      : tbl(["Deleted", "By", "What", "Name", ""], binCache.map(x => [fmtDate(isoOf(new Date(x.at))), esc(x.by || "—"), kinds[x.kind] || esc(x.kind), esc(x.name), `<button class="btn sm" data-act="unbin" data-row="${x.row}" data-id="${esc(x.id)}">Bring back</button>`]))}</div>`;
+}
+async function unbin(el){
+  if (syncOn()) { el.disabled = true; try { await api("unbin", { row: +el.dataset.row, id: el.dataset.id }); syncState.since = ""; pull.n = 0; await pull(true); toast("Brought back"); } catch(e){ alert(e.message); } loadBin(); return; }
+  const x = db.bin[+el.dataset.row]; if (!x || x.id !== el.dataset.id) return loadBin();
+  if (db.leads.some(l => l.id === x.id) || recById(x.id)) { toast("It is already back in the list"); return; }
+  logAct("Brought back after deleting", x.kind === "lead" ? x.rec : null, x.name);
+  db.deletedQ = db.deletedQ.filter(i => i !== x.id); db.recDel = db.recDel.filter(i => i !== x.id);
+  if (x.kind === "lead") { db.leads.push(migrateLead(x.rec)); touch(x.rec); } else saveRec(x.rec, true);
+  db.bin.splice(+el.dataset.row, 1); save(); toast("Brought back"); loadBin();
+}
+
 /* =====================================================================
    START
    ===================================================================== */
+learn();
+// the tracker open in two tabs: both always work on the same data
+window.addEventListener("storage", e => {
+  if (e.key === KEY + ".local") { const n = readJSON(KEY + ".local", {}), a = local.session && local.session.token, b = n.session && n.session.token; if (a !== b && !(dlg.open && dlgDirty)) location.reload(); return; }
+  if (e.key !== KEY || !e.newValue) return;
+  const L = new Map(db.leads.map(x => [x.id, x])), R = new Map(db.recs.map(x => [x.id, x])), was = J(db.settings), n = load(), same = (M, arr) => arr.map(x => M.has(x.id) ? into(M.get(x.id), x) : x);
+  n.leads = same(L, n.leads); n.recs = same(R, n.recs); db = n; learn();
+  if (J(db.settings) !== was || !$("#main").contains(document.activeElement)) safeRender();
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden && db.settingsDirty) { logSettings(); save(); if (syncOn()) flush(true); } });
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if (!db.seeded && !db.leads.length && !syncOn() && window.SEED_SHEET) {
   try { importRows(window.SEED_SHEET.header, window.SEED_SHEET.rows, true); } catch(e){ console.error(e); }
   db.seeded = true; save();

@@ -33,7 +33,7 @@ There are three parts. Each one builds on the one before it:
 
 > Your existing 42 enquiries are stored in the browser on the computer where you first opened the tracker locally.
 > To move them online, **connect the Google Sheet (Part B) from that same computer first**. It will offer to upload them.
-> Alternatively, on that computer go to **Settings → Download backup**, then on the new site go to **Settings → Restore backup**.
+> Alternatively, on that computer go to **Settings → Data & backup → Download backup**, then on the new site go to **Settings → Data & backup → Bring back from a backup**.
 
 ---
 
@@ -59,7 +59,7 @@ Use the school's Google account, e.g. admissions@yourschool.com, so the data bel
    - Do this on the computer that has your existing data, and choose **OK** when asked to upload it.
 8. **Add your staff.** Go to **Settings → Users & access roles → + Add user**. For each person, enter their name, a user name, a role, their WhatsApp number, email and a temporary password.
    Give each person their user name and temporary password. They can change it under **My account**.
-9. **On every staff computer or phone:** open the tracker address. The first time only, go to **Settings**, paste the Web app URL and click **Connect**. Then sign in.
+9. **On every staff computer or phone:** open the tracker address. The first time only, go to **Settings → Shared database & sign-in**, paste the Web app URL and click **Connect**. Then sign in.
 
 ### Access roles
 
@@ -68,19 +68,61 @@ Use the school's Google account, e.g. admissions@yourschool.com, so the data bel
 | **Admin** | Everything: users, settings, import, export, delete, reports, activity log |
 | **Manager** | See all enquiries, assign, reports, activity log, export, delete. Cannot manage users or settings. |
 | **Counsellor** | Sees only enquiries **assigned to them** plus unassigned ones. Can add enquiries, follow up, book visits and send WhatsApp messages. Cannot delete, export or reassign to others. |
-| **Reception** | Captures enquiries, sees all enquiries (to spot repeats), books visits, assigns to counsellors. Cannot delete, export or see reports. |
+| **Reception** | Captures enquiries, sees all enquiries (to spot repeats), books visits, assigns to counsellors. Cannot delete, export or see reports. Can add and edit students. |
+| **Accountant** | Students, staff and money: collects fees, records expenses, deposits, withdrawals and transfers, exports. Cannot cancel a payment or change an opening balance. Does not see enquiries. |
+
+These are the standard rules. **Settings → Users & access roles** has three tabs:
+
+- **People:** who can sign in and with which role. **Own access** gives one person different access from everyone else with the same role.
+- **Roles:** press **Change access**. For each area (Enquiries, Students, Teachers & staff, Money, Reports, Activity log) choose *No access, View only, Add & edit* or *Full access*, or open the list below it and tick single permissions. Each of the 16 reports has its own tick. Under Money you can set the largest expense, refund and discount. **Copy to a new role** makes your own role, such as “Fee collector”.
+- **Compare roles:** every permission for every role in one table.
+
+Settings, users and roles always stay with the Admin. The script checks which enquiries, students, salaries and payments each person receives, and every change they save. Pages, single reports and the Excel/PDF buttons are only hidden on screen: they are worked out from enquiries the person may already see.
+
+If you changed a role before the school pages were added, tick Students, Teachers & staff and Money there for each role that needs them.
 
 The Google script checks these rules on every request, so they can't be bypassed from the browser.
 Passwords are stored only as salted hashes. Five wrong passwords lock that user name for 15 minutes.
 
+### Students, staff and money
+
+The script keeps these in more sheets, which it makes by itself: **Students, Staff, Fee structure, Student fees, Accounts, Money, Voucher images** and **Deleted**. Please do not edit them by hand.
+
+- Voucher numbers are given by the script, so two people never get the same one: fee receipts R-, refunds RF-, expenses PV-, other income RV-, transfers CV-. Under **Settings → Receipts & vouchers → Voucher numbers** you can change the beginning, continue from another number, or let people type the number from a paper receipt book. A number is never used twice. Which roles may type one is set under Users & access roles.
+- A **refund** needs a reason and can never be more than was paid.
+- The logo, signature and stamp for receipts are added under **Settings → Receipts & vouchers**.
+- A saved payment can't be edited or deleted. A wrong one is **cancelled** with a reason and stays visible. Only the Admin can cancel, unless you allow another role to.
+- **These pages need the current `Code.gs`.** After updating the tracker files, also paste the new `apps-script/Code.gs` and publish a new version (see "Manage deployments" below). Until then, school records stay on the device where they were typed.
+
 ### Activity log
 
-Every action is recorded in the **Activity** sheet: sign-ins and failed attempts, enquiries added or edited, follow-ups, stage changes, assignments, visits, WhatsApp messages, exports, deletions, user changes and settings changes. Each entry has the person, time and details.
-Admins and Managers see it in the tracker under **Activity log**, and can filter and export it. Only the script writes to this sheet.
+Every payment and every change is recorded in the **Activity** sheet: money in and out with voucher number, amount and account, cancelled payments with the reason, students, staff, fees and accounts, enquiries, follow-ups, settings, roles and users (each with the old and new value), sign-ins and failed attempts, exports and prints. Each entry has the person, time and details.
+The Google script writes the money and school entries itself, so nobody can leave one out.
+Admins and Managers see it in the tracker under **Activity log**, with filters for dates, person and area. Payments and salaries are only shown to roles that may see them. Only the script writes to this sheet.
+
+### Nothing gets lost
+
+- Deleted enquiries, students, staff and fee structures are kept in the **Deleted** sheet. The Admin brings them back under **Settings → Data & backup → Deleted records**. To remove a family's data for good, also delete its row in that sheet.
+- When two people change the same record at the same time, both changes are kept.
+- Changes made without internet stay on the device and are sent later, also when the session ends and the person signs in again. Someone who signs out while changes are waiting is asked first, and gets them as a backup file.
+- **Settings → Data & backup → Bring back from a backup** adds what is missing. It never removes anything newer.
+
+### Second copy in Firebase
+
+Every change the Google script saves is also written to a Firebase Realtime Database: enquiries, students, staff, fees, payments, settings, the user list and the activity log, with every earlier version. Passwords are never copied. Only the Google script can open it, and nothing about it is in the public website. If Firebase can't be reached, the tracker works as usual and the missing part is sent within the hour.
+
+1. Sign in to https://console.firebase.google.com with the **same Google account that owns the script**. Create a project (Analytics is not needed, the free Spark plan is enough).
+2. **Build → Realtime Database → Create database**. Choose the location, then **locked mode**. The rules must be `{"rules": {".read": false, ".write": false}}`. The script refuses to send anything to a database that is open.
+3. In Apps Script: **Project Settings → Show "appsscript.json" manifest file**, and add the `oauthScopes` list from `apps-script/appsscript.json`. Leave the other lines as they are.
+4. Put the database address into `FIREBASE_URL` at the top of `Code.gs`.
+5. Run `setup` and allow the new permissions **before** you deploy. The log says `Firebase: everything copied`. Then **Deploy → Manage deployments → Edit → New version**. If you deploy without allowing the permissions, the tracker can't connect until you do.
+6. In the tracker, **Settings → Data & backup → Second copy in Firebase → Check the copy**. Every line must say Complete.
+
+**Bring back what is missing** adds rows that disappeared from the Google Sheet or were damaged. It never deletes, and what was deleted on purpose stays deleted. Users come back only by adding them again, because passwords are not in the copy. To remove a family's data for good, also delete it in Firebase under `tracker/now/lead` and `tracker/old/lead`.
 
 ### If someone leaves or loses their phone
 
-- **Settings → Users → Edit → Status: Disabled.** They are signed out everywhere on their next request.
+- **Settings → Users & access roles → Edit → Status: Disabled.** They are signed out everywhere on their next request.
 - To sign everyone out, run **signOutEveryone** in Apps Script.
 - If all administrators are locked out, open **resetAdminPassword** in Apps Script. Edit the user name and new password at the top, then run it.
 
@@ -100,11 +142,13 @@ Then click **Commit changes**. New form submissions appear in the tracker within
 
 ### Daily 7 AM emails and new-enquiry alerts
 
-- Every active user (except Reception) who has an **email** in **Settings → Users** gets a 7 AM email with their overdue follow-ups, today's follow-ups and visits.
+- Every active user (except Reception) who has an **email** in **Settings → Users & access roles** gets a 7 AM email with their overdue follow-ups, today's follow-ups and visits.
   Leads that are not assigned to anyone go to the first **Counsellor**.
-- In **Settings → Online enquiry form**, set **Email alert for new online enquiries** to receive an email the moment a parent submits the form.
+- In **Settings → Online enquiry form & QR codes**, set **Email alert for new online enquiries** to receive an email the moment a parent submits the form.
 
 ### If you change Code.gs later
+
+**Always publish `Code.gs` first, then upload the tracker files to GitHub.**
 
 Go to **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. The web app URL stays the same.
 
@@ -128,5 +172,5 @@ Go to **Deploy → Manage deployments → ✏️ → Version: New version → De
 - Make changes in the **tracker**, not directly in the Google Sheet. The sheet is the storage, and its visible columns are only for viewing and filtering.
 - **Paste enquiry** (top-right): paste any WhatsApp, Instagram or email enquiry, and the name, phone, children and classes are filled in automatically.
 - If the internet drops, the tracker keeps working. Changes upload automatically when the connection returns. The sidebar shows **Synced / Offline**.
-- Make an occasional **Settings → Download backup** for safety.
+- Make an occasional **Settings → Data & backup → Download backup** for safety.
 - **On shared office computers, always Sign out** (Settings or the More menu). Signing out removes the enquiry data from that device.

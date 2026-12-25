@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admission Enquiry</title>
-<meta name="theme-color" content="#1d4ed8">
+<meta name="theme-color" content="#0a6e78">
 <script>try{var t=localStorage.getItem("schoolEnquiryCRM.v1.theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <script>
@@ -22,27 +22,29 @@ window.FORM_CONFIG = {
   classes: ["Pre-KG","KG1","KG2","G1","G2","G3","G4","G5","G6","G7","G8","G9","G10","G11","G12"],
   academicYears: ["2026-27","2027-28"],
   heardFrom: ["Instagram","Facebook","Google","Website","Friend / family","Banner / Hoarding","Newspaper","Other"],
-  accent: "#1d4ed8"
+  accent: "#0a6e78"
 };
 </script>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--accent:#1d4ed8;--bg:#f4f6f9;--surface:#fff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;--danger:#dc2626}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b1120;--surface:#111a2e;--text:#e2e8f0;--muted:#94a3b8;--border:#1e293b}}
-:root[data-theme="dark"]{--bg:#0b1120;--surface:#111a2e;--text:#e2e8f0;--muted:#94a3b8;--border:#1e293b;color-scheme:dark}
+:root{--bg:#fff;--surface:#fff;--surface2:#f1f7f6;--text:#17323a;--muted:#50686f;--border:#d9e6e5;--accent:#0a6e78;--line:#a9c0c0;--sky:#c4eaf6;--cta:#cf4128;--cta-ink:#fff;--danger:#c62f2f}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d2328;--surface:#143138;--surface2:#1c3f47;--text:#eef7f6;--muted:#a9c5c8;--border:#285059;--accent:#6fdad6;--line:#47727b;--sky:#17566a;--cta:#ff8c70;--cta-ink:#2b0f08;--danger:#ff9a8f}}
+:root[data-theme="dark"]{--bg:#0d2328;--surface:#143138;--surface2:#1c3f47;--text:#eef7f6;--muted:#a9c5c8;--border:#285059;--accent:#6fdad6;--line:#47727b;--sky:#17566a;--cta:#ff8c70;--cta-ink:#2b0f08;--danger:#ff9a8f;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.wrap{max-width:560px;margin:0 auto;padding:24px 16px 48px}
-header{text-align:center;margin-bottom:18px}
-header h1{font-size:22px;margin:6px 0 2px}
-header p{margin:0;color:var(--muted)}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:20px;box-shadow:0 4px 18px rgba(15,23,42,.06)}
-label{display:block;font-weight:600;font-size:13.5px;margin:14px 0 5px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 "Figtree",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:620px;margin:0 auto;padding:0 16px 48px}
+header{padding:36px max(24px,calc(50vw - 560px)) clamp(170px,24vw,210px);background:url(scene.svg) right bottom/min(620px,100%) auto no-repeat,var(--sky)}
+header h1{font:700 clamp(32px,5vw,48px)/1.05 "Baloo 2","Figtree",system-ui,sans-serif;margin:0 0 10px;max-width:12em;text-wrap:balance}
+header p{margin:0;font-size:18px;max-width:23em}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:22px;padding:24px;margin-top:24px}
+label{display:block;font-weight:600;font-size:15px;margin:16px 0 5px}
 label .opt{font-weight:400;color:var(--muted)}
-input,select,textarea{width:100%;font:inherit;font-size:16px;color:inherit;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
-input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+input,select,textarea{width:100%;font:inherit;font-size:16px;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+input:focus,select:focus,textarea:focus{outline:3px solid #3db3d8;border-color:var(--accent)}
 textarea{min-height:90px;resize:vertical}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.seg label{margin:0;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--border);border-radius:10px;padding:10px;cursor:pointer;font-weight:600}
+.seg label{margin:0;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);border-radius:12px;padding:10px;cursor:pointer;font-weight:600}
+.seg input,.consent input{accent-color:var(--accent)}
 .seg input{width:auto}
 .seg label:has(input:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent)}
 .kid{display:grid;grid-template-columns:1.6fr 1fr auto;gap:8px;margin-bottom:8px}
@@ -51,25 +53,24 @@ textarea{min-height:90px;resize:vertical}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .consent{display:flex;gap:10px;align-items:flex-start;font-weight:400;font-size:13.5px;color:var(--muted)}
 .consent input{width:auto;margin-top:4px}
-button.submit{margin-top:18px;width:100%;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:13px;font:inherit;font-weight:700;font-size:16px;cursor:pointer}
+button.submit{margin-top:20px;width:100%;min-height:52px;background:var(--cta);color:var(--cta-ink);border:0;border-radius:14px;font:inherit;font-weight:700;font-size:18px;cursor:pointer}
 button.submit:disabled{opacity:.6;cursor:wait}
 .note{background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:10px;padding:10px 12px;font-size:14px;margin-top:12px}
 .err{color:var(--danger);font-size:13.5px;margin-top:10px}
 .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .done{text-align:center;padding:30px 10px}
-.done .tick{font-size:46px}
-.wa{display:inline-block;margin-top:14px;background:#16a34a;color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px}
+.done h2{font:700 30px/1.1 "Baloo 2","Figtree",system-ui,sans-serif}
+.wa{display:inline-block;margin-top:14px;background:#15803d;color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:10px}
 [hidden]{display:none!important}
 @media (max-width:420px){.row2{grid-template-columns:1fr}.kid{grid-template-columns:1fr 1fr auto}}
 </style>
 </head>
 <body>
+<header>
+  <h1 id="school">Admission Enquiry</h1>
+  <p>Share a few details and our admissions team will contact you.</p>
+</header>
 <div class="wrap">
-  <header>
-    <svg width="44" height="44" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="96" fill="var(--accent)"/><path d="M256 112 96 192l160 80 160-80z" fill="#fff"/><path d="M160 236v76c0 28 43 56 96 56s96-28 96-56v-76l-96 48z" fill="#fff" opacity=".9"/></svg>
-    <h1 id="school">Admission Enquiry</h1>
-    <p>Share a few details and our admissions team will contact you.</p>
-  </header>
 
   <div class="card" id="formcard">
     <form id="f" novalidate>
@@ -125,7 +126,6 @@ button.submit:disabled{opacity:.6;cursor:wait}
   </div>
 
   <div class="card done" id="done" hidden>
-    <div class="tick">✅</div>
     <h2 style="margin:6px 0">Thank you!</h2>
     <p id="donemsg">We have received your enquiry. Our admissions team will contact you shortly.</p>
     <a class="wa" id="walink" hidden target="_blank" rel="noopener">Send on WhatsApp</a>
@@ -139,7 +139,7 @@ const C = Object.assign({}, window.FORM_CONFIG);
 if (P.get("s")) C.school = P.get("s");
 if (P.get("w")) C.whatsapp = P.get("w").replace(/\D/g, "");
 const SRC = P.get("src") || "", CAMP = P.get("c") || "";
-document.documentElement.style.setProperty("--accent", C.accent || "#1d4ed8");
+document.documentElement.style.setProperty("--accent", C.accent || "#0a6e78");
 document.title = `Admission Enquiry – ${C.school}`;
 const $ = s => document.querySelector(s);
 $("#school").textContent = C.school;

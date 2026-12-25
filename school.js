@@ -1,0 +1,698 @@
+"use strict";
+/* =====================================================================
+   SCHOOL: students, teachers & staff, fees and money accounts.
+   Every record lives in db.recs as { id, kind, updatedAt, … }:
+     student · staff · feeplan (fees of a class) · bill (one student's fees for one year)
+     account (cash, bank…) · txn (every payment in, out or between accounts)
+   Payments are never edited or deleted, only cancelled with a reason; the server enforces the same.
+   ===================================================================== */
+// button → permission it needs (access.js)
+const SCHOOL_NEEDS = { "stu-new": "stuAdd", enrol: "stuAdd", "stu-edit": "stuEdit", "stu-import": "stuImport", "stu-template": "stuImport", "stu-export": "stuExport", "sta-new": "staffAdd", "sta-edit": "staffEdit",
+  "bill-edit": "feeSet", "bill-all": "feeSet", "plan-edit": "planEdit", "plan-del": "planEdit", "acc-setup": "accEdit", "acc-edit": "accEdit", "acc-book": "accView", "txn-void": "payVoid", "book-export": "moneyExport" };
+const PAY_NEEDS = { fee: "feeAdd", refund: "refund", expense: "expAdd", income: "incomeAdd", deposit: "transfer", withdraw: "transfer" };
+const canPay = (type, staff) => can(PAY_NEEDS[type]) && (!staff || can("salary"));
+const cameIn = t => ["fee", "income", "in"].includes(t.type) || (t.type === "transfer" && !!ui.mo_acc && t.toAccountId === ui.mo_acc);   // which column a cancelled payment is shown in
+const TXN_LABEL = { fee: "School fee", income: "Other income", expense: "Expense", refund: "Fee refund", transfer: "Between accounts", in: "Deposit from outside", out: "Withdrawal by owner" };
+const METHODS = ["Cash", "Bank transfer", "Card", "Cheque", "Online"];
+const ACC_TYPES = ["Cash", "Bank", "Other"];
+const STAFF_TYPES = ["Teacher", "Office", "Support"];
+
+/* ===== SAME IN Code.gs AND school.js (tests.html compares them): voucher numbers and the wording of the activity log ===== */
+const VNO_ = { fee: 'R', refund: 'RF', expense: 'PV', income: 'RV', transfer: 'CV' };
+const VTYPED_ = /^[A-Za-z0-9][A-Za-z0-9 \/._-]{0,29}$/;
+const vKind_ = t => t === 'in' || t === 'out' ? 'transfer' : t;
+const vMode_ = v => ['auto', 'hand'].indexOf((v || {}).numMode) >= 0 ? v.numMode : 'both';
+function vPrefix_(v, type) {
+  const k = vKind_(type), p = String(((v || {}).prefix || {})[k] || '').trim(), q = /^[A-Za-z0-9][A-Za-z0-9\/._-]{0,14}$/.test(p) ? p : VNO_[k];
+  return /[\/._-]$/.test(q) ? q : q + '-';
+}
+// knows every number in use (R-12 and R-00012 are the same number) and gives the next free one
+function vCounter_(v, nos) {
+  const used = new Set(), max = {}, key = x => String(x || '').trim().toUpperCase().replace(/(^|\D)0+(?=\d+$)/, '$1');
+  const count = (p, x) => { const d = x.indexOf(p) === 0 ? x.slice(p.length) : ''; if (/^\d{1,7}$/.test(d)) max[p] = Math.max(max[p], +d); };
+  const c = {
+    has: x => used.has(key(x)),
+    add: x => { x = key(x); if (!x || used.has(x)) return; used.add(x); Object.keys(max).forEach(p => count(p, x)); },
+    next: type => {
+      const p0 = vPrefix_(v, type), p = p0.toUpperCase(), from = Math.min(9999999, Math.floor(Number(((v || {}).start || {})[vKind_(type)]) || 1));
+      if (max[p] == null) { max[p] = 0; used.forEach(x => count(p, x)); }
+      let n = Math.max(max[p] + 1, from); while (c.has(p + n)) n++;
+      return p0 + String(n).padStart(5, '0');
+    }
+  };
+  nos.forEach(c.add);
+  return c;
+}
+const LOG_FIELDS_ = {
+  lead: { date: 'Enquiry date', name: 'Name', phone: 'Phone', email: 'Email', location: 'Area', type: 'Type', children: 'Children', academicYear: 'Academic year', source: 'Source', campaign: 'Campaign', transport: 'Transport', sibling: 'Sibling at school', siblingInfo: 'Sibling details',
+    stage: 'Stage', lostReason: 'Lost reason', assignedTo: 'Assigned to', nextFollowUp: 'Next follow-up', visitDate: 'Visit date', visitTime: 'Visit time', assessmentDate: 'Assessment', feePaidDate: 'Fee paid on', feeAmount: 'Fee amount', docs: 'Documents', notes: 'Notes' },
+  student: { name: 'Name', cls: 'Class', section: 'Section', admissionNo: 'Admission no.', joined: 'Since', dob: 'Date of birth', parent: 'Parent', phone: 'Phone', email: 'Email', location: 'Area', transport: 'Transport', status: 'Status', leftDate: 'Left on', notes: 'Notes' },
+  staff: { name: 'Name', staffType: 'Role', subjects: 'Subjects', classes: 'Classes', joined: 'Since', phone: 'Phone', email: 'Email', status: 'Status', leftDate: 'Left on', salary: 'Salary', notes: 'Notes' },
+  feeplan: { lines: 'Fees' }, bill: { lines: 'Fees', discount: 'Discount', discountNote: 'Discount reason' }, account: { name: 'Name', accType: 'Type', opening: 'Opening balance', closed: 'Closed' }
+};
+const clipT_ = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+// 2026-12-18 -> 18 Dec 2026
+const dayT_ = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(String(s)); return m && m[2] > 0 && m[2] < 13 ? Number(m[3]) + ' ' + 'JanFebMarAprMayJunJulAugSepOctNovDec'.substr(m[2] * 3 - 3, 3) + ' ' + m[1] : String(s); };
+function logText_(v) {
+  if (v == null || v === false || v === 0 || v === '') return '';
+  if (v === true) return 'yes';
+  if (Array.isArray(v)) return v.map(x => x && typeof x === 'object' ? [x.name || x.email, x.cls && '(' + x.cls + ')', x.amount, x.due && 'due ' + dayT_(x.due), x.month, x.freq].filter(Boolean).join(' ') : String(x)).filter(String).join(', ');
+  if (typeof v === 'object') return Object.keys(v).filter(k => v[k]).map(k => v[k] === true ? k : k + ' ' + logText_(v[k])).join(', ');
+  return dayT_(v);
+}
+const logStep_ = (label, a, b) => label + ': ' + (clipT_(dayT_(a == null ? '' : a), 120) || 'empty') + ' → ' + (clipT_(dayT_(b == null ? '' : b), 120) || 'empty');
+// "Class: KG1 → KG2; Section: empty → B" for the fields that differ
+function logDiff_(kind, a, b, only) {
+  const F = LOG_FIELDS_[kind] || {};
+  return Object.keys(F).filter(f => !only || only(f)).map(f => { const x = logText_((a || {})[f]), y = logText_((b || {})[f]); return x === y ? '' : logStep_(F[f], x, y); }).filter(String).join('; ');
+}
+const logMoney_ = (cur, n) => { n = Math.round(Number(n) * 100) / 100 || 0; return ((cur || '') + ' ' + n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })).trim(); };
+const MONEY_LOG_ = { fee: 'Money in: school fee', income: 'Money in: other income', 'in': 'Money in: from outside', expense: 'Money out: expense', refund: 'Money out: fee refund', out: 'Money out: to the owner', transfer: 'Money moved between accounts' };
+const txnPerm_ = t => t.staffId ? 'salary' : t.type === 'fee' || t.type === 'refund' ? 'feesView|accView' : t.type === 'expense' ? 'expView|accView' : 'accView';
+const txnText_ = (t, cur) => [t.receiptNo, logMoney_(cur, t.amount), t.who, t.payer && t.payer !== t.who && 'payer ' + t.payer, [t.accountName, t.toName].filter(Boolean).join(' → '), t.method, [t.category, t.forMonth].filter(Boolean).join(' '), 'dated ' + dayT_(t.date), t.ref && 'ref. ' + t.ref, t.reason && 'reason: ' + t.reason,
+  logText_(t.items), t.desc, t.note && 'note: ' + t.note].filter(Boolean).map(x => clipT_(x, 200)).join(' · ');
+// what the log says about one saved record: [{ type, details, perm }] (perm = which permission a reader needs, any one of them)
+function recLogs_(k, a, b, cur) {
+  if (k === 'txn') return a && b.voided && !a.voided ? [{ type: 'Payment cancelled', details: 'Reason: ' + clipT_(b.voidReason, 300) + ' · ' + MONEY_LOG_[b.type] + ' · ' + txnText_(b, cur), perm: txnPerm_(b) }] : a ? [] :
+    [{ type: MONEY_LOG_[b.type] || 'Payment', details: txnText_(b, cur), perm: txnPerm_(b) }];
+  if (k === 'asset') return [{ type: 'Voucher picture ' + (b.data ? 'changed' : 'removed'), details: b.name, perm: '' }];
+  const sum = x => logMoney_(cur, (x.lines || []).reduce((n, l) => n + Number(l.amount || 0), 0) - Number(x.discount || 0)), priv = k === 'student' ? ['phone', 'email', 'location'] : k === 'staff' ? ['salary'] : [];
+  const see = { student: 'students|feesView', staff: 'teachers|salary', feeplan: 'feesView', bill: 'feesView', account: 'accView' }[k], who = { student: b.name + ' (' + b.cls + ')', staff: b.name, feeplan: b.cls + ', ' + b.year, bill: b.who + ', ' + b.year, account: b.name }[k];
+  const noun = { student: 'Student', staff: 'Staff member', feeplan: 'Fee structure', bill: 'Student fees', account: 'Account' }[k];
+  const out = [], main = logDiff_(k, a, b, f => priv.indexOf(f) < 0 && (a || (f !== 'name' && f !== 'cls'))), hid = logDiff_(k, a, b, f => priv.indexOf(f) >= 0);
+  if (!a || main) out.push({ type: noun + (a ? ' changed' : k === 'bill' ? ' set' : ' added'), details: [who + (b.lines ? ' · total ' + (a ? sum(a) + ' → ' : '') + sum(b) : ''), main].filter(Boolean).join(' · '), perm: see });
+  if (hid) out.push({ type: noun + ' changed', details: who + ' · ' + hid, perm: k === 'staff' ? 'salary' : 'stuContact' });
+  return out;
+}
+/* ===== end of the same part ===== */
+
+/* ---------- records ---------- */
+const recsOf = kind => db.recs.filter(r => r.kind === kind);
+const recById = id => db.recs.find(r => r.id === id);
+const recLogQ = new Map();       // records changed since the last save(), with how they were before
+function saveRec(r, quiet){
+  const old = recById(r.id); keepBase(r.id);
+  if (!quiet && !recLogQ.has(r.id)) recLogQ.set(r.id, old ? JSON.parse(J(old)) : null);
+  r.updatedAt = later(r.updatedAt);
+  if (old) db.recs[db.recs.indexOf(old)] = r;
+  else { db.recs.push(r); db.recDel = db.recDel.filter(x => x !== r.id); if (r.kind !== "txn" && !db.restored.includes(r.id)) db.restored.push(r.id); }     // the same student or fee structure may have been deleted before
+  if (!db.recDirty.includes(r.id)) db.recDirty.push(r.id);
+  return r;
+}
+function dropRec(r){
+  if (!syncOn()) toBin(r.kind, r, r.kind === "feeplan" ? `Fee structure ${r.cls}, ${r.year}` : r.name);
+  db.recs = db.recs.filter(x => x.id !== r.id); db.recDirty = db.recDirty.filter(x => x !== r.id); db.restored = db.restored.filter(x => x !== r.id); delete db.base[r.id]; recLogQ.delete(r.id); db.recDel.push(r.id);
+  if (!serverLogs()) logAct({ student: "Student deleted", staff: "Staff member deleted", feeplan: "Fee structure deleted" }[r.kind] || "Record deleted", null, r.kind === "feeplan" ? `Fee structure ${r.cls}, ${r.year}` : r.name + (r.cls ? ` (${r.cls})` : ""));
+}
+// with the shared sheet the script itself writes down every payment and change, so nobody can leave one out
+const serverLogs = () => syncOn() && !!db.serverLogs && !!db.schoolReady;
+function flushRecLogs(){
+  if (!recLogQ.size) return;
+  const all = serverLogs() ? [] : [...recLogQ].flatMap(([id, a]) => { const b = recById(id); return b ? recLogs_(b.kind, a, b, db.settings.currency) : []; }), n = {}, seen = {}; recLogQ.clear();
+  all.forEach(e => { n[e.type] = (n[e.type] || 0) + 1; });
+  all.forEach(e => {
+    if (n[e.type] <= 25 || /^(Money|Payment)/.test(e.type)) return void logAct(e.type, null, e.details, e.perm);
+    if (!seen[e.type]) { seen[e.type] = 1; logAct(e.type, null, clipT_(`${n[e.type]} records: ${all.filter(x => x.type === e.type).map(x => clipT_(x.details, 40)).join(", ")}`, 1500), e.perm); }
+  });
+}
+// the school year running today (August to July) unless one is typed in Settings; enquiries use the admission year instead
+const yearOn = iso => { const y = +iso.slice(0, 4) - (+iso.slice(5, 7) < 8 ? 1 : 0); return `${y}-${String(y + 1).slice(2)}`; };
+const curYear = () => db.settings.currentYear || yearOn(todayISO());
+const schoolYears = () => [...new Set([curYear(), db.settings.academicYear, ...recsOf("bill").map(b => b.year), ...recsOf("feeplan").map(p => p.year)].filter(Boolean))].sort();
+
+/* ---------- money arithmetic (always whole fils / paise, so totals never drift) ---------- */
+const cents = v => Math.round((typeof v === "number" ? v : parseFloat(latin(v).replace(/[^\d.-]/g, "")) || 0) * 100);
+// "1,250.50" is clear, "12,50" or "100-50" is not: ask instead of guessing
+const latin = v => String(v == null ? "" : v).replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 0x660).replace(/\u066B/g, ".").replace(/\u066C/g, ",").trim();
+const clearAmount = v => !latin(v) || /^-?(\d+|\d{1,3}(,\d{3})+)(\.\d{0,2})?$/.test(latin(v));
+const sumC = (arr, fn) => arr.reduce((n, x) => n + cents(fn(x)), 0);
+const showC = c => `${esc(db.settings.currency || "")} ${(c / 100).toLocaleString("en-US", { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 })}`.trim();
+const txns = () => recsOf("txn").filter(t => !t.voided);
+// what a payment does to one account
+function effectC(t, acc){
+  const a = cents(t.amount);
+  if (t.type === "transfer") return (t.toAccountId === acc ? a : 0) - (t.accountId === acc ? a : 0);
+  return t.accountId !== acc ? 0 : ["fee", "income", "in"].includes(t.type) ? a : -a;
+}
+function balanceC(acc, upto){
+  const a = recById(acc); if (!a) return 0;
+  return cents(a.opening) + txns().filter(t => !upto || t.date <= upto).reduce((n, t) => n + effectC(t, acc), 0);
+}
+// fees of one student over all years: agreed, paid, still owed, and how much of that is past its due date
+function feeOf(sid){
+  const t = todayISO(), bills = recsOf("bill").filter(b => b.studentId === sid);
+  let net = 0, due = 0, next = "";
+  bills.forEach(b => {
+    const total = sumC(b.lines, x => x.amount), disc = Math.min(cents(b.discount), total);
+    net += total - disc;
+    const past = sumC(b.lines.filter(x => !x.due || x.due < t), x => x.amount);
+    due += total ? Math.round(past * (1 - disc / total)) : 0;      // a discount is spread evenly over the instalments
+    b.lines.forEach(x => { if (x.due && x.due >= t && (!next || x.due < next)) next = x.due; });
+  });
+  const T = txns().filter(x => x.studentId === sid);
+  const paid = sumC(T.filter(x => x.type === "fee"), x => x.amount) - sumC(T.filter(x => x.type === "refund"), x => x.amount);
+  const lowered = sumC(T.filter(x => x.type === "refund" && x.reduce), x => x.amount); net -= lowered; due -= lowered;      // refunds for fees that are no longer owed
+  return { bills, net, paid, lowered, balance: net - paid, overdue: Math.max(0, Math.min(due - paid, net - paid)), next };
+}
+// the same for everybody at once (lists)
+function feeMap(){ const m = new Map(); recsOf("student").forEach(s => m.set(s.id, feeOf(s.id))); return m; }
+
+/* ---------- shared bits ---------- */
+const field = (label, name, val, o = {}) => `<label class="${o.full ? "full" : ""}">${label}<input type="${o.type || "text"}" name="${name}" value="${esc(val == null ? "" : val)}" ${o.attrs || ""}></label>`;
+const pickF = (label, name, ch, cur, o = {}) => `<label class="${o.full ? "full" : ""}">${label}<select name="${name}" ${o.attrs || ""}>${ch.map(c => { const [v, l] = Array.isArray(c) ? c : [c, c]; return `<option value="${esc(v)}" ${String(cur == null ? "" : cur) === String(v) ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select></label>`;
+function formDialog(title, body, save, onSave, extra = ""){
+  showDialog(`<form method="dialog" id="schform" novalidate><div class="dlg-h"><b>${title}</b><button type="button" class="x" data-act="close-dlg" aria-label="Close">×</button></div>
+    <div class="dlg-b"><div class="form">${body}</div><div id="formerr" role="alert"></div></div>
+    <div class="dlg-f">${extra}<button type="button" class="btn" data-act="close-dlg">Cancel</button><button class="btn primary" type="submit">${save}</button></div></form>`);
+  const f = $("#schform"), read = () => Object.fromEntries([...new FormData(f).entries()].map(([k, x]) => [k, String(x).trim()])), first = read();
+  f.addEventListener("submit", e => {
+    e.preventDefault();
+    const v = read(), mine = Object.fromEntries(Object.entries(v).filter(([k, x]) => x !== first[k]));      // mine = only what was changed in this form
+    const odd = [...f.querySelectorAll('[inputmode="decimal"]')].find(x => !clearAmount(x.value)); if (odd) odd.focus();
+    const err = odd ? `“${odd.value}” is not a clear amount. Write it like 1250 or 1250.50.` : onSave(v, f, mine);
+    if (typeof err === "string") $("#formerr").innerHTML = `<div class="warnbox" style="margin-top:12px">${esc(err)}</div>`;
+  });
+  return f;
+}
+const done = msg => { save(); render(); toast(msg); };          // saveRec() already noted what changed for the activity log
+// a form with amounts was open while someone else saved the same record
+const outdated = (id, at) => { const x = recById(id); return at === undefined ? "" : !x ? "Someone else deleted this while you had it open." : x.updatedAt !== at ? "Someone else changed this while you had it open. Close this and open it again to see their change." : ""; };
+const kvRows = rows => `<dl class="kv">${rows.filter(r => r[1]).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+const pageTop = (title, btns) => `<div class="top"><h1>${title}</h1>${btns}</div>${notShared()}`;
+const notShared = () => syncOn() && db.schoolReady === false ? `<div class="warnbox" style="margin-bottom:14px"><b>Saved on this device only.</b> The Google Sheet script needs its update before students, staff and money are shared with other people. Don't sign out until then. (Admin: see “If you change Code.gs later” in SETUP.md.)</div>` : "";
+const searchBox = (key, ph) => `<input class="q" type="search" placeholder="${ph}" value="${esc(ui[key] || "")}" data-ui="${key}" aria-label="Search">`;
+const pickU = (key, label, ch) => `<select data-ui="${key}" aria-label="${label}">${ch.map(([v, l]) => `<option value="${esc(v)}" ${(ui[key] || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+const since = iso => { if (!iso) return ""; const m = Math.floor(daysBetween(iso, todayISO()) / 30.44); return m < 0 ? `starts ${fmtDate(iso)}` : m < 1 ? "this month" : m < 12 ? `${m} month${m === 1 ? "" : "s"}` : `${Math.floor(m / 12)} year${m < 24 ? "" : "s"}`; };
+const hit = (q, ...f) => { q = (q || "").trim().toLowerCase(); const d = q.replace(/\D/g, ""); return !q || f.join(" ").toLowerCase().includes(q) || (d.length >= 3 && f.join(" ").replace(/\D/g, "").includes(d)); };
+const accName = id => (recById(id) || {}).name || "—";
+const openAccounts = () => recsOf("account").filter(a => !a.closed);
+
+/* =====================================================================
+   STUDENTS
+   ===================================================================== */
+const STU_LEFT = "Left";
+const isIn = s => s.status !== STU_LEFT;
+function studentList(){
+  const F = can("feesView") ? feeMap() : null;
+  return recsOf("student").filter(s => (ui.stTab === "left") !== isIn(s) && (!ui.st_cls || s.cls === ui.st_cls) && hit(ui.st_q, s.name, s.parent, s.phone, s.admissionNo, s.location) &&
+      (!F || !ui.st_fee || (ui.st_fee === "over" ? F.get(s.id).overdue > 0 : ui.st_fee === "owes" ? F.get(s.id).balance > 0 : ui.st_fee === "none" ? !F.get(s.id).bills.length : F.get(s.id).bills.length && F.get(s.id).balance <= 0)))
+    .sort((a, b) => clsRank(a.cls) - clsRank(b.cls) || a.name.localeCompare(b.name)).map(s => ({ s, f: F && F.get(s.id) }));
+}
+const clsRank = c => { const i = list(db.settings.classes).indexOf(c); return i < 0 ? 999 : i; };
+function renderStudents(){
+  const all = recsOf("student"), L = studentList(), money = can("feesView");
+  const per = list(db.settings.classes).map(c => [c, all.filter(s => isIn(s) && s.cls === c).length]).filter(x => x[1]);
+  return pageTop("Students", `${can("stuExport") && all.length ? `<button class="btn desk-only" data-act="stu-export">Export Excel</button>` : ""}${can("stuImport") ? `<button class="btn" data-act="stu-import">Import Excel</button>` : ""}${can("stuAdd") ? `<button class="btn primary" data-act="stu-new">+ Add student</button>` : ""}`) +
+    sectionTabs("stTab", [["in", "At school", all.filter(isIn).length], ["left", "Left", all.length - all.filter(isIn).length]], ui.stTab === "left" ? "left" : "in") +
+    `<div class="filters fb open">${searchBox("st_q", "Search student, parent, phone, admission no…")}${pickU("st_cls", "Class", [["", "All classes"], ...same([...new Set([...list(db.settings.classes), ...all.map(s => s.cls)].filter(Boolean))])])}
+      ${money ? pickU("st_fee", "Fees", [["", "Fees: everyone"], ["over", "Fees overdue"], ["owes", "Still owes fees"], ["paid", "Fully paid"], ["none", "No fees set"]]) : ""}</div>
+    ${ui.stTab !== "left" && per.length ? `<div class="fchips">${per.map(([c, n]) => `<button class="fchip" data-act="stu-cls" data-c="${esc(c)}" aria-pressed="${ui.st_cls === c}">${esc(c)} <b>${n}</b></button>`).join("")}</div>` : ""}
+    ${L.length ? tbl(["Student", "Class", "At school since", "Parent", ...(money ? ["Paid", "Balance"] : [])], L.map(({ s, f }) => [
+      `<button class="linkbtn" data-act="stu-open" data-id="${s.id}">${esc(s.name)}</button>${s.admissionNo ? `<div class="hint">${esc(s.admissionNo)}</div>` : ""}`, esc([s.cls, s.section].filter(Boolean).join(" ")),
+      `${fmtDate(s.joined)}<div class="hint">${s.status === STU_LEFT ? `left ${fmtDate(s.leftDate)}` : since(s.joined)}</div>`, `${esc(s.parent || "—")}<div class="hint">${esc(fmtPhone(s.phone))}</div>`,
+      ...(money ? [showC(f.paid), feeTag(f)] : [])]))
+    : `<div class="empty">${all.length ? "No students match." : `No students yet.${can("stuAdd") ? " Add them one by one, import your Excel list, or enrol a family from their enquiry (Admission tab)." : ""}`}</div>`}`;
+}
+const feeTag = f => !f.bills.length ? `<span class="muted">No fees set</span>` : f.balance > 0 ? `<b>${showC(f.balance)}</b>${f.overdue > 0 ? `<div class="due-over">${showC(f.overdue)} overdue</div>` : f.next ? `<div class="hint">next ${fmtDate(f.next)}</div>` : ""}` : f.balance < 0 ? `<span class="delta good">${showC(-f.balance)} in advance</span>` : `<span class="delta good">Paid</span>`;
+
+function studentCard(id){
+  const s = recById(id); if (!s) return;
+  const money = can("feesView"), f = money && feeOf(id), T = money ? recsOf("txn").filter(t => t.studentId === id).sort(newest) : [];
+  const lead = s.leadId && db.leads.find(l => l.id === s.leadId);
+  showDialog(`<div class="dlg-h"><b>${esc(s.name)}</b><button class="x" data-act="close-dlg" aria-label="Close">×</button></div><div class="dlg-b">
+    ${kvRows([["Class", esc([s.cls, s.section].filter(Boolean).join(" "))], ["At school since", s.joined ? `${fmtDate(s.joined)} <span class="hint">${since(s.joined)}</span>` : ""], ["Status", s.status === STU_LEFT ? `Left ${fmtDate(s.leftDate)}` : ""], ["Admission no.", esc(s.admissionNo)],
+      ["Date of birth", fmtDate(s.dob)], ["Parent", esc(s.parent)], ["Phone", s.phone ? `<a href="tel:+${esc(s.phone)}">${esc(fmtPhone(s.phone))}</a>` : ""], ["Email", esc(s.email)], ["Area", esc(s.location)], ["Transport", esc(s.transport)], ["Notes", esc(s.notes)]])}
+    ${money ? `<h3>Fees</h3>
+      <div class="feebar"><div><span class="hint">Fees</span><b>${showC(f.net)}</b></div><div><span class="hint">Paid</span><b>${showC(f.paid)}</b></div><div><span class="hint">Balance</span><b>${showC(f.balance)}</b></div><div><span class="hint">Overdue</span><b class="${f.overdue > 0 ? "due-over" : ""}">${showC(f.overdue)}</b></div></div>
+      ${lead && feeNum(lead) && !T.length ? `<p class="hint">The enquiry shows ${showC(cents(feeNum(lead)))} paid${lead.feePaidDate ? ` on ${fmtDate(lead.feePaidDate)}` : ""}. It is not in the accounts until you record it with Collect fee.</p>` : ""}
+      ${f.bills.sort((a, b) => b.year.localeCompare(a.year)).map(b => `<div class="billbox"><div class="reghead"><b>${esc(b.year)}</b> <span class="hint">${esc(b.cls)}</span>${can("feeSet") ? `<button class="btn sm" data-act="bill-edit" data-id="${id}" data-year="${esc(b.year)}">Change</button>` : ""}</div>
+        ${b.lines.map(x => `<div class="billrow"><span>${esc(x.name)}${x.due ? ` <span class="hint">due ${fmtDate(x.due)}</span>` : ""}</span><span>${showC(cents(x.amount))}</span></div>`).join("")}${cents(b.discount) ? `<div class="billrow"><span>Discount${b.discountNote ? ` <span class="hint">${esc(b.discountNote)}</span>` : ""}</span><span>−${showC(cents(b.discount))}</span></div>` : ""}</div>`).join("") || `<p class="hint">No fees set for this student yet.</p>`}${f.lowered ? `<p class="hint">Fees lowered by refunds: ${showC(f.lowered)}</p>` : ""}
+      ${T.length ? `<h3>Payments</h3>${T.map(t => `<div class="billrow ${t.voided ? "void" : ""}"><span>${fmtDate(t.date)} · ${esc(t.method || "")}${t.type === "refund" ? " · refund" : ""}</span><span>${t.type === "refund" ? "−" : ""}${showC(cents(t.amount))} <button class="linkbtn" data-act="txn-open" data-id="${t.id}">${esc(t.receiptNo || "Open")}</button></span></div>`).join("")}` : ""}` : ""}
+    </div><div class="dlg-f">
+      ${lead ? `<button class="btn" data-act="open-dup" data-id="${lead.id}">Enquiry</button>` : ""}
+      ${can("stuEdit") ? `<button class="btn" data-act="stu-edit" data-id="${id}">Edit</button>` : ""}
+      ${can("feeSet") ? `<button class="btn" data-act="bill-edit" data-id="${id}">Set fees</button>` : ""}${can("refund") && f.paid > 0 ? payBtn("refund", "Refund", `data-student="${id}"`) : ""}${money && can("stuContact") && f.overdue > 0 && s.phone ? `<button class="btn wa" data-act="fee-remind" data-id="${id}">Remind</button>` : ""}${can("feeAdd") ? payBtn("fee", "Collect fee", `data-student="${id}"`, "primary") : ""}</div>`);
+}
+const newest = (a, b) => b.date.localeCompare(a.date) || (b.at || "").localeCompare(a.at || "");
+
+function studentForm(id, pre){
+  const old = id && recById(id), s = old || Object.assign({ joined: todayISO(), status: "Active", cls: "", name: "" }, pre || {});
+  const fees = !old && can("feeSet"), priv = !old || can("stuContact");
+  formDialog(old ? "Edit student" : "Add student", `
+    ${field("Student's full name *", "name", s.name)}
+    <label>Class *<select name="cls"><option value=""></option>${[...new Set([...list(db.settings.classes), s.cls].filter(Boolean))].map(c => `<option ${c === s.cls ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+    ${field("At this school since *", "joined", s.joined, { type: "date" })}
+    ${field("Section", "section", s.section, { attrs: 'placeholder="e.g. A"' })}
+    ${field("Parent's name", "parent", s.parent)}
+    ${priv ? field("Parent's phone", "phone", s.phone ? fmtPhone(s.phone) : "", { type: "tel" }) : ""}
+    ${field("Admission number", "admissionNo", s.admissionNo)}
+    ${field("Date of birth", "dob", s.dob, { type: "date" })}
+    ${priv ? field("Email", "email", s.email, { type: "email" }) + field("Area", "location", s.location) : ""}
+    ${pickF("Transport", "transport", [["", "Not asked"], "Yes", "No"], s.transport)}
+    ${old ? pickF("Status", "status", [["Active", "At school"], [STU_LEFT, "Left"]], s.status) + field("Date left", "leftDate", s.leftDate, { type: "date" }) : ""}
+    <label class="full">Notes<textarea name="notes">${esc(s.notes)}</textarea></label>
+    ${fees ? `<label class="full rowck"><input type="checkbox" name="addfees" value="1" checked> Add the ${esc(curYear())} fees from the fee structure of the class</label>` : ""}`,
+  old ? "Save changes" : "Add student", (v, f, mine) => {
+    if (old && !recById(id)) return outdated(id, 1);
+    if (!v.name) return "Please enter the student's name.";
+    if (!v.cls) return "Please choose a class.";
+    if (!v.joined) return "Please enter since when the student is at the school.";
+    if (v.status === STU_LEFT && !v.leftDate) return "Please enter the date the student left.";
+    if (v.status === STU_LEFT && v.leftDate < v.joined) return "The student can't leave before joining. Please check the dates.";
+    const phone = priv ? normPhone(v.phone) || "" : s.phone || "";
+    if (v.phone && !phone) return "Please check the phone number.";
+    const twin = recsOf("student").find(x => x.id !== s.id && ((v.admissionNo && x.admissionNo === v.admissionNo) || (x.name.toLowerCase() === v.name.toLowerCase() && x.cls === v.cls && (x.phone || "") === phone)));
+    if (twin) return `${twin.name} (${twin.cls}${twin.admissionNo ? ", " + twin.admissionNo : ""}) is already in the list.`;
+    const addfees = v.addfees; delete v.addfees; const live = old ? recById(id) : s, w = old ? mine : v;
+    const r = saveRec(Object.assign({ id: "stu-" + uid(), kind: "student", createdAt: new Date().toISOString() }, live, w, "phone" in w || !old ? { phone } : {}, { status: w.status || live.status || "Active" })); if (r.status !== STU_LEFT) r.leftDate = "";
+    let made = false; if (fees && addfees) made = billFromPlan(r, curYear());
+    const lead = !old && r.leadId && db.leads.find(l => l.id === r.leadId);
+    if (lead && lead.stage !== "Admitted" && can("edit")) changeStage(lead, "Admitted", { silent: true });
+    done(old ? "Student saved" : `${r.name} added${fees && addfees && !made ? ` – no fee structure for ${r.cls} yet, so set the fees yourself` : ""}`);
+    studentCard(r.id);
+  }, old && can("stuDelete") ? `<button type="button" class="btn danger" data-act="rec-del" data-id="${id}">Delete</button>` : "");
+}
+// the enquiry popup's Admission tab: turn each child into a student
+const enrolId = (l, k) => `stu-${l.id}-${k.id || 0}`;
+const enrolled = (l, k) => recById(enrolId(l, k)) || recsOf("student").find(s => s.leadId && s.childId && s.childId === k.id || s.leadId === l.id && k.name && s.name.toLowerCase() === k.name.trim().toLowerCase());
+function enrolPanel(l){
+  if (!can("students")) return "";
+  const kids = l.children.length ? l.children : [{}];
+  const rows = kids.map((k, i) => { const s = enrolled(l, k), nm = esc(k.name || (kids.length > 1 ? `Child ${i + 1}` : "Child"));
+    return s ? `<button class="btn sm" data-act="stu-open" data-id="${s.id}">${esc(s.name)} is a student · open</button>` : can("stuAdd") ? `<button class="btn sm" data-act="enrol" data-id="${l.id}" data-i="${i}">Enrol ${nm}${k.cls ? ` in ${esc(k.cls)}` : ""}</button>` : ""; }).join("");
+  return rows ? `<div class="acts">${rows}</div>` : "";
+}
+
+/* ----- Excel list of existing students ----- */
+const STU_COLS = [["name", "Student name", /^(student|child|name of student|pupil)|^name$/i], ["cls", "Class", /class|grade/i], ["section", "Section", /section|division/i], ["joined", "Since (joining date)", /since|join|admission date|date of admission/i],
+  ["admissionNo", "Admission no", /adm.*(no|num)|student id|gr no|roll/i], ["parent", "Parent name", /parent|father|mother|guardian/i], ["phone", "Phone", /phone|mobile|contact|whatsapp/i], ["owed", "Fees still owed", /owe|balance|due|pending/i]];
+function studentTemplate(){
+  if (typeof XLSX === "undefined") { toast("This needs an internet connection"); return; }
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([STU_COLS.map(c => c[1]), ["Example Student (delete this row)", "KG1", "A", "2025-08-25", "", "Example Parent", "0501234567", 0]]), "Students");
+  XLSX.writeFile(wb, "students-template.xlsx");
+}
+function parseStudents(rows){
+  const h = rows.findIndex(r => r.some(c => STU_COLS[0][2].test(String(c).trim())) && r.some(c => STU_COLS[1][2].test(String(c)))), out = { ok: [], skip: [] };
+  if (h < 0) { out.error = "I couldn't find the headings. The first row needs at least “Student name” and “Class”. Use the template."; return out; }
+  const taken = new Set(), at = {};
+  STU_COLS.forEach(([k, , rx]) => { const i = rows[h].findIndex((c, j) => !taken.has(j) && rx.test(String(c == null ? "" : c).trim())); if (i >= 0) { at[k] = i; taken.add(i); } });
+  const key = s => `${s.name.toLowerCase()}|${s.cls}|${s.phone || ""}`, seen = new Set(recsOf("student").map(key)), nos = new Set(recsOf("student").map(s => s.admissionNo).filter(Boolean));
+  rows.slice(h + 1).forEach((r, n) => {
+    const g = k => at[k] == null || r[at[k]] == null ? "" : r[at[k]], row = h + n + 2, name = String(g("name")).trim();
+    if (!name && !g("cls")) return;
+    const s = { name, cls: normCls(String(g("cls"))), section: String(g("section")).trim(), joined: parseDateCell(g("joined"), false) || "", admissionNo: String(g("admissionNo")).trim(), parent: String(g("parent")).trim(), phone: normPhone(String(g("phone"))) || "", owed: cents(g("owed")) / 100 };
+    const why = /delete this row/i.test(name) ? "template example" : !name ? "no name" : !s.cls ? "no class" : (s.admissionNo && nos.has(s.admissionNo)) || seen.has(key(s)) ? "already in the list" : "";
+    if (why) { out.skip.push([row, name, why]); return; }
+    seen.add(key(s)); if (s.admissionNo) nos.add(s.admissionNo); out.ok.push(s);
+  });
+  return out;
+}
+function importStudents(){
+  formDialog("Import students from Excel", `<p class="full" style="margin:0">Headings: ${STU_COLS.map(c => c[1]).join(", ")}. Only the name and class are required. <button type="button" class="linkbtn" data-act="stu-template">Download a template</button></p>
+    <label class="full">Excel or CSV file<input type="file" id="stu-file" accept=".xlsx,.xls,.csv"></label><div class="full" id="stu-prev"></div>`, "Import", () => {
+    const P = importStudents.parsed; if (!P || !P.ok.length) return "Choose a file with at least one new student first.";
+    let owed = 0;
+    P.ok.forEach(s => {
+      const { owed: o, ...rest } = s, r = saveRec(Object.assign({ id: "stu-" + uid(), kind: "student", status: "Active", createdAt: new Date().toISOString() }, rest));
+      if (o > 0 && can("feeSet")) { owed++; saveRec({ id: `bill-${r.id}-${curYear()}`, kind: "bill", studentId: r.id, who: r.name, cls: r.cls, year: curYear(), lines: [{ name: "Balance from before", amount: o, due: "" }], discount: 0 }); }
+    });
+    closeDialog(); done(`${P.ok.length} students imported`);
+  });
+  importStudents.parsed = null;
+  $("#stu-file").addEventListener("change", async e => {
+    const file = e.target.files[0]; if (!file) return;
+    if (typeof XLSX === "undefined") { $("#stu-prev").textContent = "Excel import needs an internet connection."; return; }
+    try {
+      const wb = XLSX.read(await file.arrayBuffer()), P = parseStudents(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" }));
+      importStudents.parsed = P;
+      const noDate = P.ok.filter(s => !s.joined).length;
+      $("#stu-prev").innerHTML = P.error ? `<div class="warnbox">${esc(P.error)}</div>` : `<div class="note"><b>${P.ok.length} new students</b> ready to import${P.ok.length ? `: ${esc(P.ok.slice(0, 3).map(s => `${s.name} (${s.cls})`).join(", "))}${P.ok.length > 3 ? "…" : ""}` : ""}${noDate ? `<div>${noDate} without a joining date. You can add it later.</div>` : ""}${P.ok.some(s => s.owed > 0) && !can("feeSet") ? "<div>Your role can't record money, so “Fees still owed” is ignored.</div>" : ""}</div>${P.skip.length ? `<div class="warnbox" style="margin-top:8px">${P.skip.length} rows skipped: ${esc(P.skip.slice(0, 5).map(x => `row ${x[0]} ${x[1]} (${x[2]})`).join("; "))}${P.skip.length > 5 ? "…" : ""}</div>` : ""}`;
+    } catch (err) { $("#stu-prev").innerHTML = `<div class="warnbox">This file could not be read: ${esc(err.message)}</div>`; }
+  });
+}
+
+/* =====================================================================
+   TEACHERS & STAFF
+   ===================================================================== */
+function renderStaff(){
+  const all = recsOf("staff"), T = { teach: s => s.status !== STU_LEFT && s.staffType === "Teacher", other: s => s.status !== STU_LEFT && s.staffType !== "Teacher", left: s => s.status === STU_LEFT }, cur = T[ui.taTab] ? ui.taTab : "teach";
+  const L = all.filter(T[cur]).filter(s => hit(ui.ta_q, s.name, s.subjects, s.classes, s.phone, s.staffType)).sort((a, b) => a.name.localeCompare(b.name)), money = can("salary");
+  return pageTop("Teachers & staff", can("staffAdd") ? `<button class="btn primary" data-act="sta-new">+ Add teacher or staff</button>` : "") +
+    sectionTabs("taTab", [["teach", "Teachers", all.filter(T.teach).length], ["other", "Office & support", all.filter(T.other).length], ["left", "Left", all.filter(T.left).length]], cur) +
+    `<div class="filters fb open">${searchBox("ta_q", "Search name, subject, class, phone…")}</div>
+    ${L.length ? tbl(["Name", "Subjects", "Classes", "Since", "Phone", ...(money ? ["Monthly salary"] : [])], L.map(s => [`<button class="linkbtn" data-act="sta-open" data-id="${s.id}">${esc(s.name)}</button>${s.staffType !== "Teacher" ? `<div class="hint">${esc(s.staffType)}</div>` : ""}`, esc(s.subjects || "—"), esc(s.classes || "—"), `${fmtDate(s.joined)}<div class="hint">${s.status === STU_LEFT ? `left ${fmtDate(s.leftDate)}` : since(s.joined)}</div>`, esc(fmtPhone(s.phone)), ...(money ? [cents(s.salary) ? showC(cents(s.salary)) : "—"] : [])]))
+    : `<div class="empty">${all.length ? "No one here." : "No teachers or staff yet."}</div>`}`;
+}
+function staffCard(id){
+  const s = recById(id); if (!s) return;
+  const T = can("salary") ? recsOf("txn").filter(t => t.staffId === id).sort(newest) : [], m = todayISO().slice(0, 7);
+  const paid = sumC(T.filter(t => !t.voided && t.forMonth === m), t => t.amount);
+  showDialog(`<div class="dlg-h"><b>${esc(s.name)}</b><button class="x" data-act="close-dlg" aria-label="Close">×</button></div><div class="dlg-b">
+    ${kvRows([["Role", esc(s.staffType)], ["Subjects", esc(s.subjects)], ["Classes", esc(s.classes)], ["Since", s.joined ? `${fmtDate(s.joined)} <span class="hint">${since(s.joined)}</span>` : ""], ["Left", fmtDate(s.leftDate)], ["Phone", s.phone ? `<a href="tel:+${esc(s.phone)}">${esc(fmtPhone(s.phone))}</a>` : ""], ["Email", esc(s.email)], ["Notes", esc(s.notes)],
+      ["Monthly salary", can("salary") && cents(s.salary) ? `${showC(cents(s.salary))} <span class="hint">${paid ? `${showC(paid)} paid for this month` : "not paid for this month yet"}</span>` : ""]])}
+    ${T.length ? `<h3>Payments</h3>${T.map(t => `<div class="billrow ${t.voided ? "void" : ""}"><span>${fmtDate(t.date)} · ${esc(t.category)}${t.forMonth ? ` for ${monthName(t.forMonth)}` : ""}</span><span>${showC(cents(t.amount))} <button class="linkbtn" data-act="txn-open" data-id="${t.id}">Open</button></span></div>`).join("")}` : ""}
+    </div><div class="dlg-f">${can("staffEdit") ? `<button class="btn" data-act="sta-edit" data-id="${id}">Edit</button>` : ""}${canPay("expense", true) ? `<button class="btn primary" data-act="pay" data-type="expense" data-staff="${id}">Pay salary</button>` : ""}</div>`);
+}
+const monthName = ym => ym ? `${MON[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}` : "";
+function staffForm(id){
+  const old = id && recById(id), s = old || { staffType: "Teacher", joined: todayISO(), status: "Active" };
+  formDialog(old ? "Edit staff member" : "Add teacher or staff", `
+    ${field("Full name *", "name", s.name)}${pickF("Role", "staffType", STAFF_TYPES, s.staffType)}
+    ${field("Subjects", "subjects", s.subjects, { attrs: 'placeholder="e.g. Maths, Science"' })}${field("Classes", "classes", s.classes, { attrs: 'placeholder="e.g. G1, G2"' })}
+    ${field("Working here since", "joined", s.joined, { type: "date" })}${field("Phone", "phone", s.phone ? fmtPhone(s.phone) : "", { type: "tel" })}
+    ${field("Email", "email", s.email, { type: "email" })}${can("salary") ? field(`Monthly salary (${esc(db.settings.currency)})`, "salary", s.salary || "", { attrs: 'inputmode="decimal"' }) : ""}
+    ${old ? pickF("Status", "status", [["Active", "Working"], [STU_LEFT, "Left"]], s.status) + field("Date left", "leftDate", s.leftDate, { type: "date" }) : ""}
+    <label class="full">Notes<textarea name="notes">${esc(s.notes)}</textarea></label>`, old ? "Save changes" : "Add", (v, f, mine) => {
+    if (old && !recById(id)) return outdated(id, 1);
+    if (!v.name) return "Please enter a name.";
+    if (v.status === STU_LEFT && !v.leftDate) return "Please enter the date they left.";
+    if (v.status === STU_LEFT && v.joined && v.leftDate < v.joined) return "The leaving date is before the joining date. Please check.";
+    const phone = normPhone(v.phone) || ""; if (v.phone && !phone) return "Please check the phone number.";
+    if (cents(v.salary) < 0) return "The salary can't be below zero.";
+    const live = old ? recById(id) : s, w = old ? mine : v; if ("salary" in w) w.salary = cents(w.salary) / 100;
+    const r = saveRec(Object.assign({ id: "sta-" + uid(), kind: "staff" }, live, w, "phone" in w || !old ? { phone } : {}, { status: w.status || live.status || "Active" })); if (r.status !== STU_LEFT) r.leftDate = "";
+    done(old ? "Saved" : `${r.name} added`); staffCard(r.id);
+  }, old && can("staffDelete") ? `<button type="button" class="btn danger" data-act="rec-del" data-id="${id}">Delete</button>` : "");
+}
+
+/* =====================================================================
+   FEES: structure per class, and each student's fees
+   ===================================================================== */
+const lineRow = (x = {}) => `<div class="kid line"><input type="text" class="ln-n" placeholder="e.g. Tuition – term 1" value="${esc(x.name)}" aria-label="Fee name"><input type="text" class="ln-a" inputmode="decimal" placeholder="Amount" value="${x.amount ? esc(x.amount) : ""}" aria-label="Amount"><input type="date" class="ln-d" value="${esc(x.due)}" aria-label="Due date"><button type="button" class="x" data-act="bill-line-rm" aria-label="Remove">×</button></div>`;
+const linesEditor = lines => `<div class="full"><span class="flabel">Fees and when they are due (no date = due now)</span><div id="lines">${(lines.length ? lines : [{}]).map(lineRow).join("")}</div><button type="button" class="btn sm" data-act="bill-line" style="margin-top:6px">+ Add a line</button></div>`;
+function readLines(){
+  const out = [];
+  for (const r of document.querySelectorAll("#lines .line")) {
+    const name = r.querySelector(".ln-n").value.trim(), a = cents(r.querySelector(".ln-a").value), due = r.querySelector(".ln-d").value;
+    if (!name && !a) continue;
+    if (!name) return "Every fee line needs a name.";
+    if (a <= 0) return `Enter an amount for “${name}”.`;
+    out.push({ name, amount: a / 100, due });
+  }
+  return out;
+}
+const planId = (year, cls) => `plan-${year}-${cls}`.replace(/[^\w-]/g, "_");
+const billId = (sid, year) => `bill-${sid}-${year}`.replace(/[^\w-]/g, "_");
+function planForm(id){
+  const at = id && recById(id) ? recById(id).updatedAt : undefined, p = (id && recById(id)) || { year: ui.mo_year || curYear(), cls: "", lines: [{ name: "Tuition – term 1" }, { name: "Tuition – term 2" }, { name: "Tuition – term 3" }, { name: "Books & uniform" }] };
+  formDialog(id ? `Fees for ${esc(p.cls)}, ${esc(p.year)}` : "New fee structure", `
+    ${id ? "" : `${field("Academic year *", "year", p.year)}<div></div><fieldset class="full clsck"><legend class="flabel">Classes with these fees *</legend>${list(db.settings.classes).map(c => `<label class="rowck"><input type="checkbox" name="c_${esc(c)}" data-cls="${esc(c)}"> ${esc(c)}</label>`).join("")}</fieldset>`}
+    ${linesEditor(p.lines)}<p class="hint full" style="margin:0">Changing this does not change fees already given to students.</p>`, "Save fees", (v, f) => {
+    if (outdated(id, at)) return outdated(id, at);
+    const L = readLines(); if (typeof L === "string") return L; if (!L.length) return "Add at least one fee.";
+    const year = id ? p.year : v.year, cls = id ? [p.cls] : [...f.querySelectorAll("[data-cls]:checked")].map(x => x.dataset.cls);
+    if (!year) return "Enter the academic year."; if (!cls.length) return "Tick at least one class.";
+    const clash = id ? [] : cls.filter(c => recById(planId(year, c)));
+    if (clash.length && !confirm(`${clash.join(", ")} already ${clash.length > 1 ? "have" : "has"} fees for ${year}. Replace them?`)) return;
+    cls.forEach(c => saveRec(Object.assign({}, recById(planId(year, c)), { id: planId(year, c), kind: "feeplan", year, cls: c, lines: L })));
+    ui.mo_year = year; closeDialog(); done("Fee structure saved");
+  }, id ? `<button type="button" class="btn danger" data-act="plan-del" data-id="${id}">Delete</button>` : "");
+}
+function billFromPlan(s, year){
+  const p = recById(planId(year, s.cls)); if (!p || recById(billId(s.id, year))) return false;
+  saveRec({ id: billId(s.id, year), kind: "bill", studentId: s.id, who: s.name, cls: s.cls, year, lines: p.lines.map(x => ({ ...x })), discount: 0, discountNote: "" }); return true;
+}
+function billForm(sid, year){
+  const s = recById(sid); if (!s) return; year = year || curYear();
+  const old = recById(billId(sid, year)), p = recById(planId(year, s.cls)), at = old ? old.updatedAt : undefined, b = old || { lines: p ? p.lines : [], discount: "", discountNote: "" };
+  formDialog(`Fees for ${esc(s.name)}`, `${old ? `<div class="full note">${esc(year)} · ${esc(s.cls)}</div>` : `${field("Academic year", "year", year)}<div></div>`}
+    ${!old && !p ? `<div class="full note">There is no fee structure for ${esc(s.cls)} in ${esc(year)}, so enter the fees here.</div>` : ""}${linesEditor(b.lines)}
+    ${field(`Discount (${esc(db.settings.currency)})`, "discount", b.discount || "", { attrs: 'inputmode="decimal"' })}${field("Reason for the discount", "discountNote", b.discountNote, { attrs: 'placeholder="e.g. Sibling discount"' })}`, "Save fees", v => {
+    if (outdated(billId(sid, year), at)) return outdated(billId(sid, year), at);
+    const L = readLines(); if (typeof L === "string") return L;
+    const y = old ? year : v.year, disc = cents(v.discount); if (!y) return "Enter the academic year.";
+    if (!old && recById(billId(sid, y))) return `${s.name} already has fees for ${y}. Close this and press Change.`;
+    if (disc < 0 || disc > sumC(L, x => x.amount)) return "The discount can't be more than the fees.";
+    if (disc > Math.max(myLimit("discount"), old ? cents(old.discount) : 0)) return `Your role can give a discount of up to ${plainC(myLimit("discount"))}. Ask the Admin for more.`;
+    saveRec(Object.assign({}, old, { id: billId(sid, y), kind: "bill", studentId: sid, who: s.name, cls: old ? old.cls : s.cls, year: y, lines: L, discount: disc / 100, discountNote: v.discountNote }));
+    done("Fees saved"); studentCard(sid);
+  });
+}
+function billEveryone(year){
+  const S = recsOf("student").filter(s => isIn(s) && !recById(billId(s.id, year))), ok = S.filter(s => recById(planId(year, s.cls)));
+  if (!ok.length) { toast(S.length ? "There is no fee structure for the classes of the remaining students" : "Every student already has fees for " + year); return; }
+  if (!confirm(`Give ${ok.length} students their ${year} fees from the fee structure?${S.length > ok.length ? `\n\n${S.length - ok.length} more are left out because their class has no fee structure.` : ""}`)) return;
+  ok.forEach(s => billFromPlan(s, year)); done(`${ok.length} students now have ${year} fees`);
+}
+
+/* =====================================================================
+   MONEY
+   ===================================================================== */
+const MONEY_TABS = [["accounts", "Accounts", "accView"], ["fees", "Fees owed", "feesView"], ["expenses", "Expenses", "expView"], ["book", "Cash book", "accView"], ["plans", "Fee structure", "feesView"]];
+const moneyTabs = () => MONEY_TABS.filter(t => can(t[2]));
+function moRange(){
+  const t = todayISO(), [y, m] = t.split("-").map(Number);
+  return { month: [`${y}-${pad(m)}-01`, isoOf(new Date(y, m, 0))], lastmonth: [isoOf(new Date(y, m - 2, 1)), isoOf(new Date(y, m - 1, 0))], year: [`${y}-01-01`, `${y}-12-31`], today: [t, t],
+    custom: [ui.mo_from || addDays(t, -29), ui.mo_to || t], all: ["0000-01-01", "9999-12-31"] }[ui.mo_range || "month"];
+}
+const periodPick = () => pickU("mo_range", "Period", [["", "This month"], ["today", "Today"], ["lastmonth", "Last month"], ["year", "This year"], ["all", "All time"], ["custom", "Custom dates"]]) +
+  (ui.mo_range === "custom" ? `<label class="fdate">From<input type="date" data-ui="mo_from" value="${moRange()[0]}"></label><label class="fdate">To<input type="date" data-ui="mo_to" value="${moRange()[1]}"></label>` : "");
+const payBtn = (type, label, extra = "", cls = "") => `<button class="btn ${cls}" data-act="pay" data-type="${type}" ${extra}>${label}</button>`;
+function renderMoney(){
+  const A = recsOf("account"), T = moneyTabs();
+  if (!A.length) return pageTop("Money", "") + `<div class="card"><h2>Set up your accounts first</h2><p>An account is any place the school keeps money, such as the petty cash box or a bank account. Enter what is in each one today.</p>${can("accEdit") ? `<button class="btn primary" data-act="acc-setup">Set up cash and bank</button>` : `<p class="hint">Ask the Admin to set up the accounts.</p>`}</div>`;
+  const cur = T.some(t => t[0] === ui.moTab) ? ui.moTab : T[0][0];
+  return pageTop("Money", (can("refund") ? payBtn("refund", "Refund") : "") + (can("expAdd") ? payBtn("expense", "Add expense") : "") + (can("feeAdd") ? payBtn("fee", "Collect fee", "", "primary") : "")) + sectionTabs("moTab", T.map(t => t.slice(0, 2)), cur) +
+    { accounts: moneyAccounts, fees: moneyFees, expenses: moneyExpenses, book: moneyBook, plans: moneyPlans }[cur]();
+}
+const totals = T => ({ fees: sumC(T.filter(t => t.type === "fee"), t => t.amount) - sumC(T.filter(t => t.type === "refund"), t => t.amount), other: sumC(T.filter(t => t.type === "income"), t => t.amount), spent: sumC(T.filter(t => t.type === "expense"), t => t.amount),
+  owner: sumC(T.filter(t => t.type === "in"), t => t.amount) - sumC(T.filter(t => t.type === "out"), t => t.amount) });
+function moneyAccounts(){
+  const A = recsOf("account").filter(a => !a.closed || balanceC(a.id)), all = txns();
+  const months = []; const [y, m] = todayISO().split("-").map(Number); for (let i = 5; i >= 0; i--) months.push(isoOf(new Date(y, m - 1 - i, 1)).slice(0, 7));
+  const total = A.reduce((n, a) => n + balanceC(a.id), 0);
+  return `<div class="accs">${A.map(a => `<div class="card acc"><div class="reghead"><h2>${esc(a.name)}</h2><span class="hint">${esc(a.accType)}${a.closed ? " · closed" : ""}</span></div><div class="accbal ${balanceC(a.id) < 0 ? "due-over" : ""}">${showC(balanceC(a.id))}</div>
+      <div class="acts">${can("transfer") && !a.closed ? `${payBtn("deposit", "Deposit", `data-acc="${a.id}"`, "sm")}${payBtn("withdraw", "Withdraw", `data-acc="${a.id}"`, "sm")}` : ""}<button class="btn sm" data-act="acc-book" data-id="${a.id}">History</button>${can("accEdit") ? `<button class="btn sm" data-act="acc-edit" data-id="${a.id}">Edit</button>` : ""}</div></div>`).join("")}</div>
+    <div class="acts" style="margin:14px 0"><b>Total ${showC(total)}</b>${can("incomeAdd") ? payBtn("income", "Other income", "", "sm") : ""}${can("accEdit") ? `<button class="btn sm" data-act="acc-edit">+ Add account</button>` : ""}</div>
+    ${card("Cash flow, last 6 months", "<div class=\"scrollx\">" + tbl(["Month", "Fees", "Other income", "Expenses", "Left over", "Owner in / out"], months.map(ym => { const t = totals(all.filter(x => x.date.slice(0, 7) === ym)), net = t.fees + t.other - t.spent;
+      return [monthName(ym), showC(t.fees), showC(t.other), showC(t.spent), `<b class="${net < 0 ? "due-over" : ""}">${showC(net)}</b>`, showC(t.owner)]; })) + "</div>", "Moving money between your own accounts is not income or an expense. Money the owner puts in or takes out is shown separately.")}`;
+}
+function owedList(){
+  const F = feeMap();
+  return recsOf("student").map(s => ({ s, f: F.get(s.id) })).filter(x => (ui.mo_owe === "all" ? x.f.balance > 0 : x.f.overdue > 0) && (!ui.mo_cls || x.s.cls === ui.mo_cls) && hit(ui.mo_q, x.s.name, x.s.parent, x.s.phone)).sort((a, b) => b.f.overdue - a.f.overdue || b.f.balance - a.f.balance);
+}
+function moneyFees(){
+  const L = owedList();
+  return `<div class="filters fb open">${searchBox("mo_q", "Search student, parent, phone…")}${pickU("mo_owe", "Show", [["", "Overdue only"], ["all", "Everyone who still owes"]])}${pickU("mo_cls", "Class", [["", "All classes"], ...same(list(db.settings.classes))])}</div>
+    <p><b>${L.length} students</b> · overdue ${showC(L.reduce((n, x) => n + x.f.overdue, 0))} · total balance ${showC(L.reduce((n, x) => n + x.f.balance, 0))}</p>
+    ${L.length ? tbl(["Student", "Class", "Fees", "Paid", "Balance", ""], L.map(({ s, f }) => [`<button class="linkbtn" data-act="stu-open" data-id="${s.id}">${esc(s.name)}</button>${isIn(s) ? "" : ` <span class="tag">Left</span>`}`, esc(s.cls), showC(f.net), showC(f.paid), feeTag(f),
+      `<span class="acts">${s.phone && can("stuContact") ? `<button class="btn sm wa" data-act="fee-remind" data-id="${s.id}">Remind</button>` : ""}${can("feeAdd") ? payBtn("fee", "Collect", `data-student="${s.id}"`, "sm") : ""}</span>`])) : `<div class="empty">Nobody ${ui.mo_owe === "all" ? "owes fees" : "is overdue"}.</div>`}`;
+}
+const txnRow = t => [fmtDate(t.date), `<button class="linkbtn" data-act="txn-open" data-id="${t.id}">${esc(t.who || t.category || TXN_LABEL[t.type])}</button><div class="hint">${esc([t.who || t.category ? TXN_LABEL[t.type] : t.note, t.category, t.receiptNo].filter(Boolean).join(" · "))}</div>`];
+function moneyExpenses(){
+  const [a, b] = moRange(), P = txns().filter(t => t.type === "expense" && t.date >= a && t.date <= b), L = P.filter(t => (!ui.mo_cat || t.category === ui.mo_cat) && hit(ui.mo_eq, t.who, t.note, t.ref, t.category)).sort(newest);
+  const by = [...groupBy(P, t => t.category).entries()].map(([k, arr]) => [k, sumC(arr, t => t.amount)]).sort((x, y) => y[1] - x[1]), max = Math.max(1, ...by.map(x => x[1])), tot = by.reduce((n, x) => n + x[1], 0);
+  return `<div class="filters fb open">${searchBox("mo_eq", "Search paid to, bill number, note…")}${periodPick()}${pickU("mo_cat", "Category", [["", "All categories"], ...same([...new Set([...expenseCats(), ...by.map(x => x[0])])])])}</div>
+    ${by.length ? card(`Spent ${showC(tot)}`, `<div class="bars">${by.map(([k, c]) => `<div class="row"><span class="lbl">${esc(k)}</span><div class="track"><div class="fill" style="width:${c / max * 100}%;background:var(--s1)"></div></div><b>${showC(c)} <span class="muted">${pct(c, tot)}</span></b></div>`).join("")}</div>`) : ""}
+    ${L.length ? `<div style="margin-top:14px">${tbl(["Date", "Paid to", "Account", "Method", "Amount"], L.map(t => [...txnRow(t), esc(accName(t.accountId)), esc(t.method), `<b>${showC(cents(t.amount))}</b>`]))}</div>` : `<div class="empty">No expenses here.</div>`}`;
+}
+function bookRows(){
+  const [a, b] = moRange(), acc = recById(ui.mo_acc) ? ui.mo_acc : "";
+  const eff = t => acc ? effectC(t, acc) : recsOf("account").reduce((n, x) => n + effectC(t, x.id), 0);
+  const ids = acc ? [acc] : recsOf("account").map(x => x.id), before = a === "0000-01-01" ? "" : addDays(a, -1);
+  let run = ids.reduce((n, id) => n + (before ? balanceC(id, before) : cents(recById(id).opening)), 0); const open = run;
+  const rows = recsOf("txn").filter(t => t.date >= a && t.date <= b && (!acc || t.accountId === acc || t.toAccountId === acc)).sort((x, y) => -newest(x, y)).map(t => { const e = t.voided ? 0 : eff(t); run += e; return { t, e, run }; });
+  return { rows, open, close: run, acc };
+}
+function moneyBook(){
+  const B = bookRows(), types = ui.mo_type, R = B.rows.filter(x => !types || x.t.type === types).reverse();
+  const inn = R.reduce((n, x) => n + Math.max(0, x.e), 0), out = R.reduce((n, x) => n + Math.min(0, x.e), 0);
+  return `<div class="filters fb open">${periodPick()}${pickU("mo_acc", "Account", [["", "All accounts"], ...recsOf("account").map(a => [a.id, a.name])])}${pickU("mo_type", "Type", [["", "All payments"], ...Object.entries(TXN_LABEL)])}${can("moneyExport") ? `<button class="btn desk-only" data-act="book-export">Export Excel</button>` : ""}</div>
+    <div class="feebar"><div><span class="hint">Opening balance</span><b>${showC(B.open)}</b></div><div><span class="hint">Money in</span><b>${showC(inn)}</b></div><div><span class="hint">Money out</span><b>${showC(-out)}</b></div><div><span class="hint">Closing balance</span><b>${showC(B.close)}</b></div></div>
+    ${R.length ? tbl(["Date", "What", "Account", "In", "Out", ...(types ? [] : ["Balance"])], R.map(({ t, e, run }) => { const w = s => t.voided ? `<s>${s}</s>` : s, own = t.type === "transfer" && !B.acc;
+      return [...txnRow(t).map((c, i) => i && t.voided ? c + `<span class="tag">Cancelled</span>` : c), esc(accName(t.accountId)) + (t.type === "transfer" ? ` → ${esc(accName(t.toAccountId))}` : ""), own ? `<span class="hint">${showC(cents(t.amount))} moved</span>` : e > 0 ? w(showC(e)) : t.voided && cameIn(t) ? w(showC(cents(t.amount))) : "", own ? "" : e < 0 ? w(showC(-e)) : t.voided && !cameIn(t) ? w(showC(cents(t.amount))) : "", ...(types ? [] : [showC(run)])]; })) : `<div class="empty">No payments in this period.</div>`}`;
+}
+function moneyPlans(){
+  const year = ui.mo_year || curYear(), P = recsOf("feeplan").filter(p => p.year === year).sort((a, b) => clsRank(a.cls) - clsRank(b.cls)), edit = can("planEdit");
+  const S = recsOf("student").filter(isIn), miss = S.filter(s => !recById(billId(s.id, year))).length;
+  return `<div class="filters fb open">${pickU("mo_year", "Academic year", [...(schoolYears().includes(year) ? [] : [[year, year]]), ...schoolYears().map(y => [y === curYear() ? "" : y, y])])}${edit ? `<button class="btn" data-act="plan-edit">+ New fee structure</button>` : ""}</div>
+    ${can("feeSet") && S.length && P.length && miss ? `<div class="note" style="margin-bottom:14px">${miss} of ${S.length} students have no ${esc(year)} fees yet. <button class="btn sm" data-act="bill-all" data-year="${esc(year)}">Give them the fees of their class</button></div>` : ""}
+    ${P.length ? tbl(["Class", "Fees", "Total", ""], P.map(p => [`<b>${esc(p.cls)}</b>`, p.lines.map(x => `${esc(x.name)}: ${showC(cents(x.amount))}${x.due ? ` <span class="hint">due ${fmtDate(x.due)}</span>` : ""}`).join("<br>"), `<b>${showC(sumC(p.lines, x => x.amount))}</b>`, edit ? `<button class="btn sm" data-act="plan-edit" data-id="${p.id}">Change</button>` : ""])) : `<div class="empty">No fee structure for ${esc(year)} yet.</div>`}`;
+}
+
+/* ----- accounts ----- */
+function accountForm(id){
+  const at = id && recById(id) ? recById(id).updatedAt : undefined, a = (id && recById(id)) || { accType: "Bank", opening: "" };
+  formDialog(id ? "Edit account" : "Add account", `${field("Name *", "name", a.name, { attrs: 'placeholder="e.g. ADCB current account"' })}${pickF("Type", "accType", ACC_TYPES, a.accType)}
+    ${field(`Opening balance (${esc(db.settings.currency)})`, "opening", a.opening, { attrs: 'inputmode="decimal"' })}${id ? pickF("Status", "closed", [["", "In use"], ["1", "Closed"]], a.closed ? "1" : "") : ""}
+    <p class="hint full" style="margin:0">The opening balance is what was in the account before the first payment recorded here. Changing it changes every balance after it.</p>`, "Save account", v => {
+    if (outdated(id, at)) return outdated(id, at);
+    if (!v.name) return "Please enter a name.";
+    if (recsOf("account").some(x => x.id !== id && x.name.toLowerCase() === v.name.toLowerCase())) return "There is already an account with this name.";
+    if (v.closed && balanceC(id)) return `This account still holds ${plainC(balanceC(id))}. Move the money out before closing it.`;
+    saveRec(Object.assign({ id: "acc-" + uid(), kind: "account" }, a, { name: v.name, accType: v.accType, opening: cents(v.opening) / 100, closed: !!v.closed }));
+    closeDialog(); done("Account saved");
+  });
+}
+function accountSetup(){
+  formDialog("Set up cash and bank", `${field("Cash account", "n1", "Petty cash")}${field(`In it today (${esc(db.settings.currency)})`, "o1", "", { attrs: 'inputmode="decimal" placeholder="0"' })}
+    ${field("Bank account", "n2", "Bank account")}${field(`In it today (${esc(db.settings.currency)})`, "o2", "", { attrs: 'inputmode="decimal" placeholder="0"' })}<p class="hint full" style="margin:0">You can add more accounts later.</p>`, "Save", v => {
+    if (!v.n1 || !v.n2) return "Please name both accounts."; if (recsOf("account").length) return "Someone else has just set up the accounts. Close this to see them.";
+    saveRec({ id: "acc-cash", kind: "account", name: v.n1, accType: "Cash", opening: cents(v.o1) / 100, closed: false }); saveRec({ id: "acc-bank", kind: "account", name: v.n2, accType: "Bank", opening: cents(v.o2) / 100, closed: false });
+    closeDialog(); done("Accounts ready");
+  });
+}
+
+/* ----- recording a payment ----- */
+const expenseCats = () => list(db.settings.expenseCats);
+const itemRow = (x = {}) => `<div class="kid item"><input type="text" class="it-n" list="dl-items" maxlength="200" placeholder="What is it for?" value="${esc(x.name)}" aria-label="Description"><input type="text" class="it-a" inputmode="decimal" placeholder="Amount" value="${x.amount ? esc(x.amount) : ""}" aria-label="Amount"><button type="button" class="x" data-act="item-rm" aria-label="Remove">×</button></div>`;
+const readItems = () => [...document.querySelectorAll("#items .item")].map(r => ({ name: r.querySelector(".it-n").value.trim(), amount: cents(r.querySelector(".it-a").value) / 100 })).filter(i => i.name || i.amount);
+// when the lines have amounts, they make the total
+function sumItems(){ const n = readItems().reduce((n, i) => n + cents(i.amount), 0), f = $("#schform"); if (n && f && f.amount) { f.amount.value = n / 100; f.amount.dispatchEvent(new Event("change")); } }
+const REFUND_WHY = ["Student left", "Paid twice", "Paid too much", "Service cancelled (bus, books, activity)", "Fees changed"];
+const refundable = f => cents(f.amount) - sumC(txns().filter(t => t.type === "refund" && t.refundOf === f.id), t => t.amount);
+const vNos = () => vCounter_(db.settings.voucher, recsOf("txn").map(t => t.receiptNo));
+const nextVoucher = type => vNos().next(type);
+function payForm(kind, o = {}){
+  const A = openAccounts(); if (!A.length) { toast("Set up the accounts on the Money page first"); return; }
+  const cash = A.find(a => a.accType === "Cash") || A[0], staff = o.staff && recById(o.staff), money = db.settings.currency, today = todayISO(), min = can("payPast") ? "" : today;
+  const title = { fee: "Collect fee", refund: "Refund a fee", expense: staff ? `Pay ${esc(staff.name)}` : "Add expense", income: "Other income", deposit: `Deposit into ${esc(accName(o.acc))}`, withdraw: `Withdraw from ${esc(accName(o.acc))}` }[kind];
+  const refund = kind === "refund", fee = kind === "fee" || refund, move = kind === "deposit" || kind === "withdraw", others = A.filter(a => a.id !== o.acc);
+  const stu = recsOf("student").filter(s => refund ? feeOf(s.id).paid > 0 : isIn(s) || s.id === o.student || feeOf(s.id).balance !== 0).sort((a, b) => a.name.localeCompare(b.name));
+  if (refund && !stu.length) { toast("No student has paid any fees yet"); return; }
+  const mode = vMode_(db.settings.voucher), mayType = mode === "hand" || (mode === "both" && can("numEdit")), sampleNo = nextVoucher(move ? "transfer" : kind);
+  const names = [...new Set([...recsOf("feeplan").flatMap(p => p.lines.map(l => l.name)), "Registration fee", "Uniform", "Books", "Bus fee", "Exam fee"])];
+  const f = formDialog(title, `
+    ${fee ? pickF("Student *", "studentId", [["", ""], ...stu.map(s => [s.id, `${s.name} · ${s.cls}`])], o.student, { full: true }) + `<div class="full note" id="payinfo" hidden></div>` : ""}
+    ${refund ? pickF("Which receipt?", "refundOf", [["", "Not one receipt"]], "", { full: true }) + pickF("Reason *", "why", [["", ""], ...REFUND_WHY, ["other", "Other (write below)"]], "") + pickF("After the refund", "after", [["lower", "The student no longer owes this amount"], ["keep", "The student still has to pay it"]], "lower") : ""}
+    ${kind === "expense" ? pickF("Category *", "category", [["", ""], ...expenseCats()], staff ? expenseCats().find(c => /salar/i.test(c)) || "" : "") + (staff ? field("Salary for the month", "forMonth", today.slice(0, 7), { type: "month" }) : field("Paid to *", "who", "")) : ""}
+    ${kind === "income" ? pickF("Category *", "category", [["", ""], ...list(db.settings.incomeCats)], "") + field("Received from", "who", "") : ""}
+    ${move ? pickF(kind === "deposit" ? "Where does it come from?" : "Where does it go?", "other", [...others.map(a => [a.id, a.name]), ["", "Owner / outside the school"]], others.length ? others[0].id : "", { full: true }) : ""}
+    ${field(`Amount (${esc(money)}) *`, "amount", staff && cents(staff.salary) ? staff.salary : "", { attrs: 'inputmode="decimal" autocomplete="off"' })}${field("Date *", "date", today, { type: "date", attrs: `max="${today}" ${min ? `min="${min}"` : ""}` })}
+    ${move ? "" : pickF(refund || kind === "expense" ? "Paid by" : "How", "method", METHODS, "Cash") + pickF(kind === "fee" || kind === "income" ? "Goes into" : "Paid from", "accountId", A.map(a => [a.id, a.name]), cash.id)}
+    ${fee ? field(refund ? "Given to" : "Received from", "payer", "", { attrs: 'placeholder="Parent, or another person"' }) : ""}${field(kind === "expense" ? "Bill or reference no." : "Reference / cheque no.", "ref", "")}
+    ${move ? "" : `<div class="full"><span class="flabel">Details (printed)</span><div id="items">${itemRow()}</div><datalist id="dl-items">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist><button type="button" class="btn sm" data-act="item-add" style="margin-top:6px">+ Add a line</button></div>`}
+    <label class="full">${move ? "Description (printed)" : "Other description (printed)"}<textarea name="desc" rows="2" maxlength="600" style="min-height:0" placeholder="${kind === "fee" ? "e.g. First part of term 1, rest by 15 January" : ""}"></textarea></label>
+    ${mayType ? field(`Voucher number${mode === "hand" ? " *" : ""}`, "vno", "", { attrs: `maxlength="30" autocomplete="off" placeholder="${mode === "hand" ? `e.g. ${esc(sampleNo)}` : `Automatic: ${esc(sampleNo)}`}"` }) : ""}${field("Private note (not printed)", "note", "", { full: !mayType })}
+    ${move ? "" : `<details class="full"><summary class="flabel" style="cursor:pointer">Signature of the ${kind === "fee" || kind === "income" ? "person who pays" : "person who receives the money"} (optional)</summary><canvas class="sigpad" id="sig" style="margin-top:8px" aria-label="Sign here"></canvas><button type="button" class="btn sm" data-act="sig-clear" style="margin-top:6px">Clear</button></details>`}`, "Save", v => {
+    const amount = cents(v.amount) / 100, now = new Date().toISOString(), items = move ? [] : readItems();
+    if (!(amount > 0)) return "Please enter the amount.";
+    if (!v.date) return "Please enter the date."; if (v.date > today) return "The date can't be in the future."; if (min && v.date < min) return "Your role can only record payments with today's date.";
+    const s = fee && recById(v.studentId); if (fee && !s) return "Please choose the student.";
+    if ("category" in v && !v.category) return "Please choose a category."; if (kind === "expense" && !staff && !v.who) return "Please enter who was paid.";
+    if (items.some(i => i.amount) && items.reduce((n, i) => n + cents(i.amount), 0) !== cents(amount)) return `The lines add up to ${plainC(items.reduce((n, i) => n + cents(i.amount), 0))}, but the amount is ${plainC(cents(amount))}.`;
+    if (items.some(i => i.amount < 0 || (i.amount && !i.name))) return "Every line with an amount needs a description.";
+    if (own(PAY_NEEDS, kind) && ["expense", "refund"].includes(kind) && cents(amount) > myLimit(kind)) return `Your role can record up to ${plainC(myLimit(kind))} in one ${kind}. Ask the Admin for more.`;
+    if (mode === "hand" && !v.vno) return "Please type the voucher number.";
+    if (v.vno && !VTYPED_.test(v.vno)) return "A voucher number can have letters, numbers, spaces and . / - _ only.";
+    if (v.vno && vNos().has(v.vno)) return `The number ${v.vno} is already used. Every voucher needs its own number.`;
+    const t = { id: "txn-" + uid(), kind: "txn", at: now, date: v.date, amount, method: v.method || "", ref: v.ref, note: v.note, desc: v.desc, items, by: meName(), category: v.category || "", who: s ? s.name : staff ? staff.name : v.who || "" };
+    if (s) { t.studentId = s.id; if (v.payer) t.payer = v.payer; } if (staff) { t.staffId = staff.id; t.forMonth = v.forMonth || ""; }
+    if (refund) {
+      t.reason = v.why === "other" ? v.desc : v.why; if (!t.reason) return v.why ? "Please write the reason in the description." : "Please choose the reason."; if (v.why === "other") t.desc = "";
+      if (cents(amount) > feeOf(s.id).paid) return `Only ${plainC(feeOf(s.id).paid)} was paid.`;
+      const r = v.refundOf && recById(v.refundOf); if (r) { if (cents(amount) > refundable(r)) return `Only ${plainC(refundable(r))} of receipt ${r.receiptNo || ""} can still be refunded.`; t.refundOf = r.id; }
+      t.reduce = v.after === "lower"; if (t.reduce && cents(amount) > feeOf(s.id).net) return `The fees are only ${plainC(feeOf(s.id).net)}. Choose “The student still has to pay it”, or a smaller amount.`;
+    }
+    if (move) {
+      const dep = kind === "deposit";
+      if (v.other) Object.assign(t, { type: "transfer", accountId: dep ? v.other : o.acc, toAccountId: dep ? o.acc : v.other }); else Object.assign(t, { type: dep ? "in" : "out", accountId: o.acc });
+    } else Object.assign(t, { type: kind, accountId: v.accountId });
+    t.accountName = accName(t.accountId); t.toName = t.toAccountId ? accName(t.toAccountId) : "";
+    if (can("accView")) { const out = effectC(t, t.accountId), after = balanceC(t.accountId) + out;
+      if (out < 0 && after < 0 && !confirm(`${t.accountName} only has ${plainC(balanceC(t.accountId))}. After this it would be ${plainC(after)}.\n\nSave anyway?`)) return; }
+    if (kind === "fee") { const b = feeOf(s.id).balance; if (cents(amount) > b && !confirm(`${s.name} owes ${plainC(b)}. Save ${plainC(cents(amount))} and keep the rest as an advance?`)) return; }
+    const twin = txns().find(x => x.type === t.type && x.date === t.date && cents(x.amount) === cents(t.amount) && x.accountId === t.accountId && x.who === t.who && x.category === t.category);
+    if (twin && !confirm("The same payment is already recorded for this day. Save it a second time?")) return;
+    const sign = !move && signNow ? signNow.get() : ""; if (sign) t.sign = sign;
+    if (v.vno) { t.receiptNo = v.vno; t.noTyped = true; } else if (!syncOn()) t.receiptNo = nextVoucher(t.type);
+    saveRec(t); done("Payment saved");
+    txnCard(t.id);
+  });
+  signNow = move ? null : signPad($("#sig"));
+  $("#items")?.addEventListener("input", e => { if (e.target.classList.contains("it-a")) sumItems(); });
+  if (fee) {
+    const info = () => { const s = recById(f.studentId.value), x = $("#payinfo"); x.hidden = !s; if (!s) return; const b = feeOf(s.id);
+      x.innerHTML = `Fees ${showC(b.net)} · paid ${showC(b.paid)} · <b>${b.balance < 0 ? `${showC(-b.balance)} paid in advance` : `balance ${showC(b.balance)}`}</b>${b.overdue ? ` · <span class="due-over">${showC(b.overdue)} overdue</span>` : ""}`; };
+    const pick = () => { info(); const s = recById(f.studentId.value); if (!s) return; const b = feeOf(s.id); f.payer.value = s.parent || "";
+      if (kind === "fee") { f.amount.value = Math.max(0, b.overdue || b.balance) / 100 || ""; return; }
+      const R = txns().filter(t => t.type === "fee" && t.studentId === s.id && refundable(t) > 0).sort(newest);
+      f.refundOf.innerHTML = R.map(t => `<option value="${esc(t.id)}">${esc(t.receiptNo || "Receipt")} · ${fmtDate(t.date)} · ${showC(refundable(t))}</option>`).join("") + `<option value="">Not one receipt</option>`;
+      if (o.of && R.some(t => t.id === o.of)) f.refundOf.value = o.of;
+      if (b.balance < 0) { f.after.value = "keep"; f.amount.value = -b.balance / 100; } else { f.after.value = "lower"; amt(); } };
+    const amt = () => { const r = recById(f.refundOf.value); if (r) f.amount.value = Math.min(refundable(r), feeOf(f.studentId.value).paid) / 100; };
+    f.studentId.addEventListener("change", pick); if (refund) f.refundOf.addEventListener("change", amt); pick();
+  }
+  if (!move) f.method.addEventListener("change", () => { const a = A.find(x => (x.accType === "Cash") === (f.method.value === "Cash")); if (a) f.accountId.value = a.id; });
+}
+const plainC = c => { const d = document.createElement("i"); d.innerHTML = showC(c); return d.textContent; };
+function txnCard(id){
+  const t = recById(id); if (!t) return; const waits = syncOn() && db.recDirty.includes(id) && !t.voided && !known.has(id), back = txns().filter(x => x.type === "refund" && x.refundOf === id), of = t.refundOf && recById(t.refundOf);
+  showDialog(`<div class="dlg-h"><b>${TXN_LABEL[t.type]}</b><button class="x" data-act="close-dlg" aria-label="Close">×</button></div><div class="dlg-b" data-txn="${id}">
+    ${t.voided ? `<div class="warnbox" style="margin-bottom:12px"><b>Cancelled</b> by ${esc(t.voidedBy || "—")}: ${esc(t.voidReason)}</div>` : ""}<div class="accbal">${showC(cents(t.amount))}</div>
+    ${kvRows([["Number", waits ? `${esc(t.receiptNo || "")} <span class="muted">${t.receiptNo ? "checked" : "comes"} with the next sync</span>` : esc(t.receiptNo) + (t.noTyped ? ` <span class="hint">typed by hand</span>` : "")], ["Date", fmtDate(t.date)], [["expense", "refund"].includes(t.type) ? "Paid to" : "From", esc(t.who)], [t.type === "refund" ? "Given to" : "Received from", esc(t.payer)], ["Category", esc(t.category)], ["For", monthName(t.forMonth)], ["Account", esc(accName(t.accountId)) + (t.toAccountId ? ` → ${esc(accName(t.toAccountId))}` : "")], ["How", esc(t.method)], ["Reference", esc(t.ref)],
+      ["Refund of", of ? `<button class="linkbtn" data-act="txn-open" data-id="${of.id}">${esc(of.receiptNo || "Receipt")}</button>` : ""], ["Reason", esc(t.reason)], ["Fees", t.type === "refund" ? t.reduce ? "Lowered by this amount" : "Still to be paid" : ""],
+      ["Details", (t.items || []).map(i => `${esc(i.name)}${i.amount ? ` · ${showC(cents(i.amount))}` : ""}`).join("<br>")], ["Description", esc(t.desc)], ["Private note", esc(t.note)], ["Refunded", back.map(x => `<button class="linkbtn" data-act="txn-open" data-id="${x.id}">${showC(cents(x.amount))} on ${fmtDate(x.date)}</button>`).join("<br>")], ["Signature", safeImg(t.sign) ? `<img src="${safeImg(t.sign)}" alt="Signature" style="max-height:60px;background:#fff;border-radius:6px;padding:4px">` : ""], ["Recorded by", esc(t.by)]])}
+    </div><div class="dlg-f">${!t.voided && can("payVoid") ? `<button class="btn danger" data-act="txn-void" data-id="${id}">Cancel payment</button>` : ""}
+    ${t.type === "fee" && !t.voided && can("refund") && refundable(t) > 0 ? payBtn("refund", "Refund", `data-student="${t.studentId}" data-of="${id}"`) : ""}
+    ${t.hiddenStaff ? "" : !waits ? `<button class="btn primary" data-act="v-open" data-id="${id}">Print, PDF or send</button>` : `<button class="btn" data-act="close-dlg">Close</button>`}</div>`);
+}
+function voidForm(id){
+  const t = recById(id); if (!t || t.voided) return;
+  if (txns().some(x => x.type === "refund" && x.refundOf === id)) { toast("This receipt was refunded. Cancel the refund first."); return; }
+  formDialog("Cancel this payment", `<p class="full" style="margin:0">${TXN_LABEL[t.type]} of ${showC(cents(t.amount))} on ${fmtDate(t.date)}. It stays in the cash book marked as cancelled and no longer counts. This can't be undone.</p>${field("Reason *", "reason", "", { full: true })}`, "Cancel payment", v => {
+    if (!v.reason) return "Please write the reason.";
+    const live = recById(id); if (!live || live.voided) return "This payment is already cancelled."; if (txns().some(x => x.type === "refund" && x.refundOf === id)) return "This receipt was refunded meanwhile. Cancel the refund first.";
+    saveRec(Object.assign({}, live, { voided: true, voidReason: v.reason, voidedBy: meName(), voidedAt: new Date().toISOString() }));
+    done("Payment cancelled"); txnCard(id);
+  });
+}
+const waTo = (phone, msg) => window.open(waLink(phone, msg), "_blank", "noopener");
+function feeReminder(id){ const s = recById(id), f = feeOf(id); waTo(s.phone, `Dear ${s.parent || "Parent"}, a kind reminder from ${db.settings.schoolName}: school fees of ${plainC(f.overdue || f.balance)} for ${s.name} (${s.cls}) are ${f.overdue ? "due" : "still open"}. If you have already paid, please ignore this message. Thank you.`); }
+function sheetOut(name, rows, file){ if (typeof XLSX === "undefined") { toast("Excel export needs an internet connection"); return; } const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name); XLSX.writeFile(wb, `${file}-${todayISO()}.xlsx`); logAct("Exported", null, `${name}, ${rows.length} rows`); save(); }
+
+/* ----- a few school numbers on the dashboard ----- */
+function schoolTiles(){
+  const S = recsOf("student").filter(isIn), k = [], tile = (l, v, view, tab) => `<button type="button" class="card kpi" data-act="school-go" data-view="${view}" data-tab="${tab || ""}"><div class="l">${l}</div><div class="v">${v}</div></button>`;
+  if (can("students") && S.length) k.push(tile("Students at school", S.length, "students"));
+  if (can("money") && recsOf("account").length) {
+    const m = todayISO().slice(0, 7), t = totals(txns().filter(x => x.date.slice(0, 7) === m)), F = [...feeMap().values()];
+    if (can("feesView")) k.push(tile("Fees collected this month", showC(t.fees), "money", can("accView") ? "book" : "fees"), tile("Fees overdue", showC(F.reduce((n, f) => n + f.overdue, 0)), "money", "fees"));
+    if (can("accView")) k.push(tile("In cash and bank", showC(recsOf("account").reduce((n, a) => n + balanceC(a.id), 0)), "money", "accounts"));
+  }
+  return k.length ? `<h3>School</h3><div class="grid kpis">${k.join("")}</div>` : "";
+}
+
+/* ---------- clicks (called from app.js) ---------- */
+function schoolAction(act, el){
+  const id = el.dataset.id;
+  if (own(SCHOOL_NEEDS, act) && !can(SCHOOL_NEEDS[act]) || act === "pay" && !canPay(el.dataset.type, el.dataset.staff)) { toast("Your role can't do this"); return true; }
+  switch (act) {
+    case "stu-new": studentForm(); return true;
+    case "stu-open": studentCard(id); return true;
+    case "stu-edit": studentForm(id); return true;
+    case "stu-import": importStudents(); return true;
+    case "stu-template": studentTemplate(); return true;
+    case "stu-cls": ui.st_cls = ui.st_cls === el.dataset.c ? "" : el.dataset.c; render(); return true;
+    case "stu-export": sheetOut("Students", studentList().map(({ s, f }) => Object.assign({ "Student name": s.name, Class: s.cls, Section: s.section, Since: s.joined, "Admission no": s.admissionNo, "Parent name": s.parent, Phone: s.phone ? "+" + s.phone : "", Status: s.status, "Date left": s.leftDate }, f ? { Fees: f.net / 100, Paid: f.paid / 100, Balance: f.balance / 100, Overdue: f.overdue / 100 } : {})), "students"); return true;
+    case "enrol": { const l = db.leads.find(x => x.id === id), i = +el.dataset.i, k = l.children[i] || {};
+      studentForm(null, { id: enrolId(l, k), leadId: l.id, childId: k.id || "", name: k.name || "", cls: k.cls || "", parent: l.name, phone: l.phone, email: l.email, location: l.location, transport: l.transport }); return true; }
+    case "sta-new": staffForm(); return true;
+    case "sta-open": staffCard(id); return true;
+    case "sta-edit": staffForm(id); return true;
+    case "rec-del": {
+      const r = recById(id); if (!r || !can(r.kind === "staff" ? "staffDelete" : "stuDelete")) return true;
+      if (recsOf("txn").some(t => t.studentId === id || t.staffId === id)) { toast(`${r.name} has payments, so the record must stay. Set the status to Left instead.`); return true; }
+      if (recsOf("bill").some(b => b.studentId === id && b.lines.length)) { toast(`${r.name} has fees set. Remove the fee lines first, or set the status to Left.`); return true; }
+      if (!confirm(`Delete ${r.name}? The Admin can bring the record back in Settings → Data → Deleted records.`)) return true;
+      dropRec(r); closeDialog(); done("Deleted"); return true; }
+    case "bill-edit": billForm(id, el.dataset.year); return true;
+    case "bill-line": $("#lines").insertAdjacentHTML("beforeend", lineRow()); $("#lines .line:last-child input").focus(); return true;
+    case "bill-line-rm": el.closest(".line").remove(); dlgDirty = true; return true;
+    case "bill-all": billEveryone(el.dataset.year); return true;
+    case "plan-edit": planForm(id); return true;
+    case "plan-del": { const p = recById(id); if (confirm(`Delete the ${p.year} fee structure of ${p.cls}? Fees already given to students stay.`)) { dropRec(p); closeDialog(); done("Deleted"); } return true; }
+    case "pay": payForm(el.dataset.type, { student: el.dataset.student, staff: el.dataset.staff, acc: el.dataset.acc, of: el.dataset.of }); return true;
+    case "txn-open": txnCard(id); return true;
+    case "txn-void": voidForm(id); return true;
+    case "item-add": $("#items").insertAdjacentHTML("beforeend", itemRow()); $("#items .item:last-child input").focus(); return true;
+    case "item-rm": el.closest(".item").remove(); dlgDirty = true; sumItems(); return true;
+    case "fee-remind": feeReminder(id); logAct("Fee reminder opened", null, recById(id).name, "feesView"); save(); return true;
+    case "acc-setup": accountSetup(); return true;
+    case "acc-edit": accountForm(id); return true;
+    case "acc-book": ui.moTab = "book"; ui.mo_acc = id; ui.mo_type = ""; render(); return true;
+    case "book-export": { const B = bookRows(); sheetOut("Cash book", B.rows.map(({ t, e, run }) => ({ Date: t.date, Number: t.receiptNo || "", Type: TXN_LABEL[t.type], Category: t.category, Who: t.who, Account: accName(t.accountId), "To account": t.toAccountId ? accName(t.toAccountId) : "", In: e > 0 ? e / 100 : "", Out: e < 0 ? -e / 100 : "", Moved: t.type === "transfer" && !B.acc && !t.voided ? cents(t.amount) / 100 : "", Balance: run / 100, How: t.method, Reference: t.ref, Details: [...(t.items || []).map(i => i.name + (i.amount ? ` ${i.amount}` : "")), t.desc, t.reason].filter(Boolean).join("; "), Note: t.note, "Recorded by": t.by, Cancelled: t.voided ? t.voidReason : "" })), "cash-book"); return true; }
+    case "school-go": ui.view = el.dataset.view; if (el.dataset.view === "money") { ui.moTab = el.dataset.tab; ui.mo_acc = ui.mo_type = ui.mo_range = ""; } render(); window.scrollTo(0, 0); return true;
+  }
+  return false;
+}
