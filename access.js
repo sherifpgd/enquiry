@@ -5,8 +5,10 @@
    here they only decide what is shown. tests.html compares the two lists.
    A role is a list of permission keys. "v2" in a saved list marks the detailed keys used since December 2026.
    ===================================================================== */
-const REPORT_KEYS = ["overview", "trends", "register", "followup", "visits", "pipeline", "staff", "timing", "sources", "campaigns", "areas", "classes", "forecast", "lost", "nextyear", "quality"];
-const ALL_REPORTS = REPORT_KEYS.map(k => "rep_" + k);
+const REPORT_KEYS = ["overview", "trends", "register", "followup", "visits", "pipeline", "staff", "timing", "sources", "campaigns", "areas", "classes", "forecast", "lost", "nextyear", "quality", "profit", "feecol", "feedue", "spending", "accounts"];
+// reports about money need the matching money permission; all others need enquiries
+const MONEY_REPORTS = { rep_profit: ["accView"], rep_feecol: ["feesView"], rep_feedue: ["feesView"], rep_spending: ["expView"], rep_accounts: ["accView"] };
+const ALL_REPORTS = REPORT_KEYS.map(k => "rep_" + k), LEAD_REPORTS = ALL_REPORTS.filter(k => !(k in MONEY_REPORTS));
 const LEAD_SCOPES = ["viewAll", "leads", "social"];     // the widest one wins
 const MONEY_VIEWS = ["feesView", "expView", "accView"];
 // key, label, level (1 = view, 2 = add & edit, 3 = full), and what it needs (any one of these)
@@ -27,22 +29,23 @@ const ACCESS = [
     ["feesView", "See students' fees, receipts and who owes", 1], ["expView", "See expenses", 1], ["accView", "See account balances and the cash book (shows every payment)", 1], ["useSign", "Print vouchers with the school's signature and stamp", 1, MONEY_VIEWS],
     ["feeAdd", "Collect fees and give receipts", 2, ["feesView"]], ["feeSet", "Set a student's fees and discounts", 2, ["feesView"]], ["expAdd", "Record expenses (salaries also need “See salaries”)", 2, ["expView"]],
     ["incomeAdd", "Record other income", 2, ["accView"]], ["transfer", "Deposit, withdraw and move money between accounts", 2, ["accView"]], ["payPast", "Record payments with an earlier date", 2, ["feeAdd", "refund", "expAdd", "incomeAdd", "transfer"]], ["numEdit", "Type a voucher number by hand", 2, ["feeAdd", "refund", "expAdd", "incomeAdd", "transfer"]],
-    ["refund", "Give fee refunds", 3, ["feesView"]], ["planEdit", "Change the fee structure of classes", 3, ["feesView"]], ["payVoid", "Cancel payments", 3, MONEY_VIEWS], ["payEdit", "Correct payments after they are saved (only kinds the role may record)", 3, MONEY_VIEWS], ["payDelete", "Delete payments, also cancelled ones", 3, MONEY_VIEWS], ["accEdit", "Add accounts and change opening balances", 3, ["accView"]], ["moneyExport", "Export the cash book to Excel", 3, ["accView"]]] },
+    ["refund", "Give fee refunds", 3, ["feesView"]], ["planEdit", "Change the fee structure of classes", 3, ["feesView"]], ["payVoid", "Cancel payments", 3, MONEY_VIEWS], ["payEdit", "Correct payments after they are saved (only kinds the role may record)", 3, MONEY_VIEWS], ["payDelete", "Delete payments, also cancelled ones", 3, MONEY_VIEWS], ["accEdit", "Add accounts and change opening balances", 3, ["accView"]], ["moneyExport", "Export the cash book to Excel", 3, ["accView"]],
+    ...Object.entries(MONEY_REPORTS).map(([k, need]) => [k, k, 1, need])] },
   { key: "reports", title: "Reports", perms: [
-    ...REPORT_KEYS.map(k => ["rep_" + k, k, 1, k === "forecast" ? ["leadFee"] : LEAD_SCOPES]), ["repPdf", "Print reports or save them as PDF", 2, ALL_REPORTS], ["repExport", "Export reports to Excel", 3, ALL_REPORTS]] },
+    ...LEAD_REPORTS.map(k => [k, k, 1, k === "rep_forecast" ? ["leadFee"] : LEAD_SCOPES]), ["repPdf", "Print reports or save them as PDF", 2, ALL_REPORTS], ["repExport", "Export reports to Excel", 3, ALL_REPORTS]] },
   { key: "activity", title: "Activity log", perms: [["activity", "See everyone's activity", 1], ["actExport", "Export the activity log", 3, ["activity"]]] }
 ];
 const PERMS = ACCESS.flatMap(a => a.perms);
 const ALL_PERMS = [...LEAD_SCOPES, ...PERMS.map(p => p[0])];
-const permLabel = k => k.startsWith("rep_") ? (REPORT_TABS.find(t => "rep_" + t[0] === k) || [, k])[1] : (PERMS.find(p => p[0] === k) || [, k])[1];
-const LEAD_PAGES = ["leadFee", "followups", "visits", "seats", "jobs"], REPS_NO_SEATS = ALL_REPORTS.filter(k => k !== "rep_classes");
+const permLabel = k => k.startsWith("rep_") ? (k in MONEY_REPORTS ? "Report: " : "") + (REPORT_TABS.find(t => "rep_" + t[0] === k) || [, k])[1] : (PERMS.find(p => p[0] === k) || [, k])[1];
+const LEAD_PAGES = ["leadFee", "followups", "visits", "seats", "jobs"], REPS_NO_SEATS = LEAD_REPORTS.filter(k => k !== "rep_classes");
 const ROLES = {
   Admin:      ["settings", "users", ...ALL_PERMS.filter(k => k !== "leads" && k !== "social")],
-  Manager:    ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "bulk", "import", "export", "delete", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "stuExport", "stuDelete", "teachers", "staffAdd", "staffEdit", "staffDelete", ...ALL_REPORTS, "repPdf", "repExport", "activity", "actExport"],
-  Counsellor: ["leads", ...LEAD_PAGES, "leadAdd", "edit", "bulk", ...ALL_REPORTS, "repPdf"],
+  Manager:    ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "bulk", "import", "export", "delete", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "stuExport", "stuDelete", "teachers", "staffAdd", "staffEdit", "staffDelete", ...LEAD_REPORTS, "repPdf", "repExport", "activity", "actExport"],
+  Counsellor: ["leads", ...LEAD_PAGES, "leadAdd", "edit", "bulk", ...LEAD_REPORTS, "repPdf"],
   Reception:  ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport"],
-  Accountant: ["students", "stuContact", "parentMsg", "stuExport", "teachers", "salary", "feesView", "expView", "accView", "useSign", "feeAdd", "feeSet", "expAdd", "incomeAdd", "transfer", "payPast", "numEdit", "refund", "planEdit", "moneyExport"],
-  Partner:    ["viewAll", ...LEAD_PAGES, ...ALL_REPORTS, "repPdf"],
+  Accountant: ["students", "stuContact", "parentMsg", "stuExport", "teachers", "salary", "feesView", "expView", "accView", "useSign", "feeAdd", "feeSet", "expAdd", "incomeAdd", "transfer", "payPast", "numEdit", "refund", "planEdit", "moneyExport", ...Object.keys(MONEY_REPORTS), "repPdf", "repExport"],
+  Partner:    ["viewAll", ...LEAD_PAGES, ...LEAD_REPORTS, "repPdf"],
   Marketing:  ["social", "leadFee", ...REPS_NO_SEATS, "repPdf"]
 };
 const ROLE_INFO = {
@@ -50,7 +53,7 @@ const ROLE_INFO = {
   Manager: "Runs admissions: all enquiries, students, staff and reports. Does not see money or salaries",
   Counsellor: "Own and unassigned enquiries: follow up, book visits, send messages",
   Reception: "Adds enquiries, books visits, assigns them and enrols students",
-  Accountant: "Students, staff and money. Cannot change, cancel or delete a saved payment. Does not see enquiries",
+  Accountant: "Students, staff, money and the money reports. Cannot change, cancel or delete a saved payment. Does not see enquiries",
   Partner: "Looks at all enquiries and reports. Changes nothing",
   Marketing: "Looks at social media enquiries and reports (sources are set in Settings → Lists). Changes nothing"
 };
@@ -64,7 +67,7 @@ function upgradeRules(role, arr){
   const has = k => arr.includes(k), out = arr.filter(k => ["followups", "visits", "seats", "jobs", "edit", "assign", "bulk", "import", "export", "delete", "activity"].includes(k));
   out.push(role === "Marketing" ? "social" : has("viewAll") ? "viewAll" : role === "Accountant" ? "" : "leads", "leadFee");
   if (has("edit")) out.push("leadAdd");
-  if (has("reports")) out.push(...(has("seats") ? ALL_REPORTS : REPS_NO_SEATS), "repPdf");
+  if (has("reports")) out.push(...(has("seats") ? LEAD_REPORTS : REPS_NO_SEATS), "repPdf");
   if (has("export")) out.push("repExport", "actExport");
   return out.filter(Boolean);
 }
@@ -154,7 +157,7 @@ function drawRole(){
   box.innerHTML = ACCESS.map(a => { const lv = levelOf(a, P), on = areaPerms(a, P).length;
     return `<section class="rarea"><div class="rahead"><h3>${esc(a.title)}</h3><div class="lvseg" role="group" aria-label="${esc(a.title)}">${LEVELS.filter(([v]) => a.key !== "activity" || v !== "2").map(([v, l]) => `<button type="button" data-act="role-level" data-area="${a.key}" data-v="${v}" aria-pressed="${v === lv}">${levelText(v, a.key)}</button>`).join("")}</div></div>
       ${a.key === "leads" ? `<label class="flabel rscope">Which enquiries<select data-rscope>${["", "social", "leads", "viewAll"].map(k => `<option value="${k}" ${k === scopeOf(P) ? "selected" : ""}>${SCOPE_TEXT[k]}</option>`).join("")}</select></label>` : ""}
-      ${a.key === "reports" ? `<p class="hint">${scopeOf(P) ? `Reports count only the enquiries this role can see: <b>${SCOPE_TEXT[scopeOf(P)].toLowerCase()}</b>.` : "Reports are made from enquiries. Allowing one also lets this role see its own and unassigned enquiries."}</p>` : ""}
+      ${a.key === "reports" ? `<p class="hint">${scopeOf(P) ? `Reports count only the enquiries this role can see: <b>${SCOPE_TEXT[scopeOf(P)].toLowerCase()}</b>.` : "These reports are made from enquiries. Allowing one also lets this role see its own and unassigned enquiries. The reports about fees, expenses and accounts are under Money."}</p>` : ""}
       <details ${roleDraft.open[a.key] || lv === "x" ? "open" : ""} data-area="${a.key}"><summary>${on} of ${a.perms.length} allowed${lv === "x" ? " · custom" : ""}</summary><div class="permgrid">${a.perms.map(([k, , , need]) => `<label class="rowck"><input type="checkbox" data-rperm="${k}" ${P.includes(k) ? "checked" : ""}><span>${esc(permLabel(k))}${need && !need.some(n => P.includes(n)) && !(need === LEAD_SCOPES) ? ` <span class="hint">also ticks “${esc(LEAD_SCOPES.includes(need[0]) ? "Own and unassigned" : permLabel(need[0]))}”</span>` : ""}</span></label>`).join("")}</div>
       ${a.key === "money" ? `<div class="limits">${LIMITS.map(([k, l]) => `<label>${l} (${esc(db.settings.currency)})<input type="text" inputmode="decimal" data-rlimit="${k}" value="${esc(roleDraft.limits[k] == null ? "" : roleDraft.limits[k])}" placeholder="No limit"></label>`).join("")}</div>` : ""}</details></section>`; }).join("");
   box.closest(".dlg-b").scrollTop = y;

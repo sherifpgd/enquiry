@@ -549,7 +549,8 @@ function renderMoney(){
   const A = recsOf("account"), T = moneyTabs();
   if (!A.length) return pageTop("Money", "") + `<div class="card"><h2>Set up your accounts first</h2><p>An account is any place the school keeps money, such as the petty cash box or a bank account. Enter what is in each one today.</p>${can("accEdit") ? `<button class="btn primary" data-act="acc-setup">Set up cash and bank</button>` : `<p class="hint">Ask the Admin to set up the accounts.</p>`}</div>`;
   const cur = T.some(t => t[0] === ui.moTab) ? ui.moTab : T[0][0];
-  return pageTop("Money", (can("refund") ? payBtn("refund", "Refund") : "") + (can("expAdd") ? payBtn("expense", "Add expense") : "") + (can("feeAdd") ? payBtn("fee", "Collect fee", "", "primary") : "")) + sectionTabs("moTab", T.map(t => t.slice(0, 2)), cur) +
+  const rep = { accounts: "accounts", fees: "feedue", expenses: "spending", book: "profit", plans: "feecol" }[cur], go = can("rep_" + rep) ? rep : MONEY_REPS.find(k => can("rep_" + k));
+  return pageTop("Money", (go ? `<button class="btn" data-act="rep-go" data-tab="${go}">Reports</button>` : "") + (can("refund") ? payBtn("refund", "Refund") : "") + (can("expAdd") ? payBtn("expense", "Add expense") : "") + (can("feeAdd") ? payBtn("fee", "Collect fee", "", "primary") : "")) + sectionTabs("moTab", T.map(t => t.slice(0, 2)), cur) +
     { accounts: moneyAccounts, fees: moneyFees, expenses: moneyExpenses, book: moneyBook, plans: moneyPlans }[cur]();
 }
 const totals = T => ({ fees: sumC(T.filter(t => t.type === "fee"), t => t.amount) - sumC(T.filter(t => t.type === "refund"), t => t.amount), other: sumC(T.filter(t => t.type === "income"), t => t.amount), spent: sumC(T.filter(t => t.type === "expense"), t => t.amount),

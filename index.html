@@ -416,6 +416,8 @@ body.noleads :is(.nav,.tabbar) :is([data-view="dashboard"],[data-view="leads"]),
 .billrow.void{text-decoration:line-through;color:var(--muted)}
 .kid.line{grid-template-columns:2fr 1fr 1.2fr auto}
 .kid.line.pick{grid-template-columns:auto 2fr 1fr 1.2fr auto}.kid.line.pick .ln-on{width:20px;height:20px}.kid.line.off input:not(.ln-on){opacity:.5}
+.mv{font-size:clamp(17px,1.75vw,24px);white-space:nowrap}.rc .bars+.scrollx{margin-top:14px}
+table.rep .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}table.rep .sumrow td{border-top:2px solid var(--line)}
 .monlist{border:1px solid var(--line);border-radius:12px;max-height:260px;overflow-y:auto;margin-top:6px}
 .form label.mon{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:9px 12px;margin:0;font-size:14px;font-weight:500;color:var(--text);cursor:pointer;border-bottom:1px solid var(--line)}.form label.mon:last-child{border-bottom:0}.form label.mon.paid{cursor:default}
 .mon input{width:20px;height:20px;accent-color:#0a6e78;margin:0}.mon>span:last-child{white-space:nowrap}
@@ -647,6 +649,7 @@ body.locked .login{background:url(scene.svg) right bottom/min(640px,100%) auto n
 <script src="access.js"></script>
 <script src="paste.js"></script>
 <script src="school.js"></script>
+<script src="finance.js"></script>
 <script src="vouchers.js"></script>
 <script src="messages.js"></script>
 <script src="app.js"></script>
