@@ -68,7 +68,7 @@ main{padding:20px 24px 60px;min-width:0}
 .btn.danger{color:var(--danger)}
 .btn.sm{padding:4px 9px;font-size:12.5px}
 .btn.wa{color:#15803d}
-input[type=text],input[type=tel],input[type=email],input[type=date],input[type=search],input[type=number],input[type=password],select,textarea{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 10px;width:100%}
+input[type=text],input[type=tel],input[type=email],input[type=date],input[type=time],input[type=search],input[type=number],input[type=password],select,textarea{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 10px;width:100%}
 textarea{min-height:70px;resize:vertical}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
@@ -322,7 +322,7 @@ h3{font-size:16px;font-weight:700;color:var(--text);text-transform:none;letter-s
 .btn.wa{color:var(--ok)}
 .btn.wa-solid{background:#15803d;border-color:#15803d}
 /* inputs */
-input[type=text],input[type=tel],input[type=email],input[type=date],input[type=month],input[type=search],input[type=number],input[type=password],select,textarea{border-radius:12px;padding:8px 12px;border-color:var(--line)}
+input[type=text],input[type=tel],input[type=email],input[type=date],input[type=time],input[type=month],input[type=search],input[type=number],input[type=password],select,textarea{border-radius:12px;padding:8px 12px;border-color:var(--line)}
 input:focus,select:focus,textarea:focus{outline:3px solid var(--focus);outline-offset:0;border-color:var(--accent)}
 input[type=checkbox]{accent-color:var(--accent)}
 /* settings: section list beside one section at a time */
@@ -542,7 +542,7 @@ body.locked .login{background:url(scene.svg) right bottom/min(640px,100%) auto n
   .tabbar button.active{color:var(--accent);font-weight:600}
   .tabbar .badge{position:absolute;top:4px;left:calc(50% + 6px);font-size:10px;padding:0 5px;font-style:normal}
   .fab{display:flex;position:fixed;right:16px;bottom:calc(72px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;border:0;background:var(--cta);color:var(--cta-ink);font-size:30px;line-height:1;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(10,60,68,.3);z-index:16;cursor:pointer}
-  input[type=text],input[type=tel],input[type=email],input[type=date],input[type=search],input[type=number],input[type=password],select,textarea{font-size:16px;padding:9px 11px}
+  input[type=text],input[type=tel],input[type=email],input[type=date],input[type=time],input[type=search],input[type=number],input[type=password],select,textarea{font-size:16px;padding:9px 11px}
   .btn{min-height:40px}
   .btn.sm{min-height:36px;padding:6px 11px;font-size:13px}
   .kpis{grid-template-columns:repeat(2,1fr);gap:10px}
@@ -595,6 +595,48 @@ body.locked .login{background:url(scene.svg) right bottom/min(640px,100%) auto n
   .printhead{display:block;margin:0 0 12px;font-size:14px}
   .top h1{font-size:18px}
 }
+/* attendance, leave, timetable */
+body:not(.noleads) .nlonly{display:none!important}
+.tag.warn{color:var(--warn,#92400e);border-color:color-mix(in srgb,var(--sun) 70%,var(--border));background:color-mix(in srgb,var(--sun) 28%,transparent)}
+.tag.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 35%,transparent);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.daytitle{margin:4px 0 12px}
+.daybar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px}.daybar select{width:auto;max-width:100%}
+#main>.note{margin-bottom:12px}
+.datenav{display:inline-flex;align-items:center;gap:6px}.datenav b{white-space:nowrap}
+.datenav input{width:auto}
+.st{display:inline-block;border-radius:8px;padding:2px 9px;font-size:12.5px;font-weight:600;border:1px solid var(--border)}
+.st.A,.rg.A{color:var(--bad)}.st.L,.rg.L{color:var(--warn,#92400e)}.st.E,.rg.E{color:var(--accent)}
+.rg{font-weight:700}.rg.P{color:var(--muted);font-weight:400}
+.regtab td,.regtab th{padding:4px 5px;text-align:center}.regtab td:first-child,.regtab th:first-child{text-align:left;white-space:nowrap}
+.attcard{margin-bottom:14px}.attcard .reghead{gap:10px;flex-wrap:wrap}
+.attrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:7px 0;border-top:1px solid var(--border)}
+.attseg{display:inline-flex;border:1px solid var(--control,var(--border));border-radius:10px;overflow:hidden}
+.attseg button{border:0;background:transparent;color:var(--text);font:inherit;font-size:13px;padding:7px 11px;cursor:pointer}
+.attseg button+button{border-left:1px solid var(--border)}
+.attseg button[aria-pressed="true"]{font-weight:700;background:var(--accent);color:var(--surface)}
+.attseg .A[aria-pressed="true"]{background:#b3261e;color:#fff}.attseg .L[aria-pressed="true"]{background:var(--sun);color:#17323a}
+.attmore{grid-column:1/-1;display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center}
+.attmore label{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}.attmore input{width:auto}.attmore input[type=text]{flex:1;min-width:150px;max-width:420px}
+.ttab{table-layout:fixed;min-width:640px}.ttab th,.ttab td{vertical-align:top;padding:4px}.ttab th:first-child{width:92px}.ttab .ttl{white-space:nowrap}
+.ttab .ttx{background:var(--surface2)}.ttbreak td{background:var(--surface2);color:var(--muted);text-align:center;font-size:12px;padding:3px}
+.les{display:block;width:100%;min-height:44px;box-sizing:border-box;text-align:left;font:inherit;font-size:13px;line-height:1.3;color:var(--text);background:var(--accent-soft);border:1px solid transparent;border-radius:8px;padding:5px 7px;overflow-wrap:anywhere}
+button.les{cursor:pointer}button.les:hover{border-color:var(--accent)}
+.les b,.les span,.les i,.les em{display:block;font-style:normal}.les i{font-size:12px;color:var(--muted)}.les em{font-weight:600}.les .off{text-decoration:line-through;color:var(--muted)}
+.les.gap{background:color-mix(in srgb,var(--bad) 11%,var(--surface));border-color:color-mix(in srgb,var(--bad) 45%,transparent)}.les .need{color:var(--bad)}
+.les.cov{background:color-mix(in srgb,var(--sun) 30%,var(--surface))}
+.les.na{background:repeating-linear-gradient(135deg,var(--surface2) 0 6px,transparent 6px 12px);color:var(--muted)}
+.les.add{background:transparent;border:1px dashed var(--border);color:var(--muted);text-align:center}.les.free{background:transparent;color:var(--ok)}
+.les+.les{margin-top:4px}
+.ttdays{display:flex;flex-wrap:wrap;gap:6px 16px}.covtab select{min-width:230px}
+.weekset{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:10px}.weekset label{font-size:13px;color:var(--muted)}
+@media(max-width:760px){.attrow{grid-template-columns:1fr}.attseg{width:100%}.attseg button{flex:1;padding:10px 4px}.datenav{width:100%}}
+.pbar{display:inline-block;width:90px;height:9px;border-radius:9px;border:1px solid var(--border);vertical-align:middle}
+.subrow{display:grid;grid-template-columns:90px minmax(0,1fr) 96px;gap:8px;align-items:center;margin-top:8px}
+.itb{display:inline-block;font:inherit;font-size:13px;min-width:66px;text-align:center;border-radius:9px;padding:5px 9px;border:1px solid var(--border);background:transparent;color:var(--text);white-space:nowrap}
+button.itb{cursor:pointer}.itb.given{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent);border-color:transparent}.itb.part{background:color-mix(in srgb,var(--sun) 32%,transparent);border-color:transparent}.itb.none{color:var(--muted);border-style:dashed}button.itb.no{color:var(--accent);font-weight:600}
+.brkrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;margin-top:8px}.brkrow label{display:flex;gap:6px;align-items:center;font-weight:400;white-space:nowrap}.brkrow input[type=number]{width:74px}
+.exrow{align-items:center}.exrow .exm{width:84px}.exrow select{width:auto}.exrow .exg{min-width:78px}.exrow .exn{width:150px}
+@media (max-width:600px){.brkrow{grid-template-columns:1fr 1fr}.brkrow>input{grid-column:1/-1}.exrow .exn{flex:1 1 100%;width:100%}}
 </style>
 </head>
 <body>
@@ -606,6 +648,10 @@ body.locked .login{background:url(scene.svg) right bottom/min(640px,100%) auto n
     <button data-act="nav" data-view="leads"><span class="ni"><svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg>All enquiries</span><span class="badge soft" id="b-all"></span></button>
     <button data-act="nav" data-view="calendar" data-perm="visits"><span class="ni"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Visit calendar</span><span class="badge soft" id="b-vis"></span></button>
     <button data-act="nav" data-view="seats" data-perm="seats"><span class="ni"><svg viewBox="0 0 24 24"><path d="M5 11V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5"/><rect x="3" y="11" width="18" height="5" rx="1.5"/><path d="M6 16v4M18 16v4"/></svg>Seats</span></button>
+    <button data-act="nav" data-view="day" data-perm="day"><span class="ni"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M9 2h6v4H9zM8.5 13.5l2.5 2.5 4.5-5"/></svg>Attendance &amp; leave</span></button>
+    <button data-act="nav" data-view="tt" data-perm="ttView"><span class="ni"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9.5h18M3 15h18M9 9.5V21M15 9.5V21"/></svg>Timetable</span></button>
+    <button data-act="nav" data-view="learn" data-perm="learn"><span class="ni"><svg viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3 4.5v14c4 0 7 .5 9 2 2-1.5 5-2 9-2v-14c-4 0-7 .5-9 2zM12 6.5v14"/></svg>Subjects &amp; syllabus</span></button>
+    <button data-act="nav" data-view="exam" data-perm="examView"><span class="ni"><svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 22l5-3 5 3-1.500-8M9.800 9l1.700 1.700L14.500 7.500"/></svg>Exams &amp; activities</span></button>
     <button data-act="nav" data-view="students" data-perm="students"><span class="ni"><svg viewBox="0 0 24 24"><path d="M12 4 2 9l10 5 10-5z"/><path d="M6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5M22 9v6"/></svg>Students</span></button>
     <button data-act="nav" data-view="staff" data-perm="teachers"><span class="ni"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg>Teachers &amp; staff</span></button>
     <button data-act="nav" data-view="money" data-perm="money"><span class="ni"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M16 15h2"/></svg>Money</span></button>
@@ -630,6 +676,9 @@ body.locked .login{background:url(scene.svg) right bottom/min(640px,100%) auto n
   <button data-act="nav" data-view="followups" data-perm="followups"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span>Follow-ups</span><i class="badge" id="b-due2"></i></button>
   <button data-act="nav" data-view="leads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg><span>Enquiries</span></button>
   <button data-act="nav" data-view="calendar" data-perm="visits"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Visits</span></button>
+  <button class="nlonly" data-act="nav" data-view="day" data-perm="day"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M9 2h6v4H9zM8.5 13.5l2.5 2.5 4.5-5"/></svg>Attendance</button>
+  <button class="nlonly" data-act="nav" data-view="tt" data-perm="ttView"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9.5h18M3 15h18M9 9.5V21M15 9.5V21"/></svg>Timetable</button>
+  <button class="nlonly" data-act="nav" data-view="learn" data-perm="sylMark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10 5 7 4.5 3 4.5v14c4 0 7 .5 9 2 2-1.5 5-2 9-2v-14c-4 0-7 .5-9 2zM12 6.5v14"/></svg>Syllabus</button>
   <button data-act="more" id="tab-more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg><span>More</span></button>
 </nav>
 <button class="fab" data-act="new" aria-label="New enquiry">+</button>
@@ -650,6 +699,11 @@ body.locked .login{background:url(scene.svg) right bottom/min(640px,100%) auto n
 <script src="paste.js"></script>
 <script src="school.js"></script>
 <script src="finance.js"></script>
+<script src="daily.js"></script>
+<script src="learn.js"></script>
+<script src="exams.js"></script>
+<script src="dayreports.js"></script>
+<script src="share.js"></script>
 <script src="vouchers.js"></script>
 <script src="messages.js"></script>
 <script src="app.js"></script>

@@ -10,10 +10,11 @@ const REPORT_TABS = [
   ["pipeline", "Pipeline speed"], ["staff", "Counsellors"], ["sources", "Sources & cost"], ["campaigns", "Campaigns"], ["forecast", "Fees & forecast"],
   ["classes", "Classes & seats"], ["lost", "Lost families"], ["areas", "Areas & transport"], ["nextyear", "Next-year pool"],
   ["quality", "Data quality"], ["timing", "Enquiry timing"], ["register", "Enquiry register"],
-  ["profit", "Income & expenses"], ["feecol", "Fees collected"], ["feedue", "Fees due"], ["spending", "Expenses"], ["accounts", "Accounts"]
+  ["profit", "Income & expenses"], ["feecol", "Fees collected"], ["feedue", "Fees due"], ["spending", "Expenses"], ["accounts", "Accounts"],
+  ["attend", "Student attendance"], ["staffatt", "Staff attendance"], ["leave", "Leave"], ["timetable", "Timetable & substitutes"], ["subjects", "Subjects & teachers"], ["syllabus", "Syllabus progress"], ["items", "Books & uniforms"], ["exams", "Exams & grades"]
 ];
 const REPORT_GROUPS = [["Summary", ["overview", "trends", "register"]], ["Follow-up & visits", ["followup", "visits", "pipeline", "staff", "timing"]],
-  ["Marketing", ["sources", "campaigns", "areas"]], ["Admissions", ["classes", "forecast", "lost", "nextyear"]], ["Money", ["profit", "feecol", "feedue", "spending", "accounts"]], ["Data check", ["quality"]]];
+  ["Marketing", ["sources", "campaigns", "areas"]], ["Admissions", ["classes", "forecast", "lost", "nextyear"]], ["Money", ["profit", "feecol", "feedue", "spending", "accounts"]], ["School day", ["attend", "staffatt", "leave", "timetable"]], ["Learning & items", ["subjects", "syllabus", "exams", "items"]], ["Data check", ["quality"]]];
 function repNav(){
   const groups = REPORT_GROUPS.map(([g, keys]) => [g, keys.map(k => repTabs().find(t => t[0] === k)).filter(Boolean)]).filter(g => g[1].length);
   if (isMobile()) return `<label class="flabel setpick noprint">Report<select data-ui="repTab">${groups.map(([g, T]) => `<optgroup label="${esc(g)}">${T.map(([k, l]) => `<option value="${k}" ${k === ui.repTab ? "selected" : ""}>${esc(l)}</option>`).join("")}</optgroup>`).join("")}</select></label>`;
@@ -103,7 +104,7 @@ function repRange(){
 const REP_FILTERS = ["cls", "source", "owner", "campaign", "acYear", "stage", "sib", "transport"];
 let repL = [];
 const repFiltered = () => REP_FILTERS.filter(k => filterOn("rf_", k));
-const repLabel = (c, k = ui.repTab) => isMoneyRep(k) ? moneyLabel(k, c) : [rangeLabel(c), ...repFiltered().map(k => filterText("rf_", k))].join(" · ");
+const repLabel = (c, k = ui.repTab) => isMoneyRep(k) ? moneyLabel(k, c) : isDayRep(k) ? dayLabel(k, c) : [rangeLabel(c), ...repFiltered().map(k => filterText("rf_", k))].join(" · ");
 function runReport(k, c){
   const cost = (k === "sources" || k === "campaigns") && repFiltered().length;
   return (cost ? `<div class="warnbox" style="margin-bottom:12px">Advertising spend is recorded for the whole school, so it is not reduced by the filters. Costs per enquiry and per admission look higher than they are while filters are on.</div>` : "") + REPORTS[k](c);
@@ -591,20 +592,20 @@ const REPORTS = {
 function renderReports(){
   drillReg.clear();
   if (!repTabs().some(t => t[0] === ui.repTab)) ui.repTab = repTabs()[0][0];
-  const c = repCtx(), fin = isMoneyRep(ui.repTab);
+  const c = repCtx(), day = isDayRep(ui.repTab), fin = isMoneyRep(ui.repTab) || day;
   const pr = [["week", "This week"], ["month", "This month"], ["lastmonth", "Last month"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["year", "This year"], ["all", "All time"], ["custom", "Custom…"]];
   const tabName = repTabs().find(t => t[0] === ui.repTab)[1];
   let body;
   try { body = runReport(ui.repTab, c); } catch (e) { console.error(e); body = `<div class="warnbox">This report could not be built: ${esc(e.message)}</div>`; }
   return `<div class="top"><h1>Reports</h1>
-    ${ui.repTab === "feedue" ? "" : `<select data-ui="rep" style="width:auto" class="noprint" aria-label="Report period">${pr.map(([v, l]) => `<option value="${v}" ${ui.rep === v ? "selected" : ""}>${l}</option>`).join("")}</select>`}
-    ${ui.rep === "custom" && ui.repTab !== "feedue" ? `<input type="date" data-ui="repFrom" value="${c.from}" style="width:auto" class="noprint"><input type="date" data-ui="repTo" value="${c.to}" style="width:auto" class="noprint">` : ""}
+    ${["feedue", "subjects", "syllabus", "items"].includes(ui.repTab) ? "" : `<select data-ui="rep" style="width:auto" class="noprint" aria-label="Report period">${pr.map(([v, l]) => `<option value="${v}" ${ui.rep === v ? "selected" : ""}>${l}</option>`).join("")}</select>`}
+    ${ui.rep === "custom" && !["feedue", "subjects", "syllabus", "items"].includes(ui.repTab) ? `<input type="date" data-ui="repFrom" value="${c.from}" style="width:auto" class="noprint"><input type="date" data-ui="repTo" value="${c.to}" style="width:auto" class="noprint">` : ""}
     ${can("repExport") ? `<button class="btn noprint" data-act="rep-export">Excel</button><button class="btn noprint desk-only" data-act="rep-export-all">All reports to Excel</button>` : ""}
-    ${can("repPdf") ? `<button class="btn noprint" data-act="rep-pdf" title="Download this report as a designed PDF">PDF</button><button class="btn noprint" data-act="rep-pdf-all" title="All reports in one PDF with a contents page">All reports PDF</button>` : ""}</div>
+    ${can("repPdf") ? `<button class="btn noprint" data-act="rep-pdf" title="Download this report as a designed PDF">PDF</button><button class="btn noprint" data-act="rep-share" title="Send this report by WhatsApp or email">Share</button><button class="btn noprint" data-act="rep-pdf-all" title="All reports in one PDF with a contents page">All reports PDF</button>` : ""}</div>
   ${repNav()}
-  ${fin ? moneyFilters(ui.repTab) : filterBar("rf_", REP_FILTERS.filter(k => ["cls", "source", "owner", "acYear"].includes(k) && (k !== "owner" || can("viewAll"))), ["stage", "campaign", "sib", "transport"])}
+  ${day ? dayFilters(ui.repTab) : fin ? moneyFilters(ui.repTab) : filterBar("rf_", REP_FILTERS.filter(k => ["cls", "source", "owner", "acYear"].includes(k) && (k !== "owner" || can("viewAll"))), ["stage", "campaign", "sib", "transport"])}
   <div class="printhead"><b>${esc(db.settings.schoolName)}</b> – ${esc(tabName)} report · ${esc(repLabel(c))} · printed ${fmtDate(todayISO())}</div>
-  <p class="hint noprint" style="margin:0 0 10px">${esc(repLabel(c))}${c.hasPrev && !["feedue", "accounts"].includes(ui.repTab) ? ` · compared with the ${c.prevLabel}` : ""} · ${fin ? "click an underlined name or number to open it" : "click any underlined number to see the families behind it"}.</p>
+  <p class="hint noprint" style="margin:0 0 10px">${esc(repLabel(c))}${c.hasPrev && !["feedue", "accounts", ...DAY_REPS.slice(2)].includes(ui.repTab) ? ` · compared with the ${c.prevLabel}` : ""} · ${fin ? "click an underlined name or number to open it" : "click any underlined number to see the families behind it"}.</p>
   <div id="repbody">${body}</div>`;
 }
 
@@ -623,6 +624,7 @@ function tablesToBook(wb, root, prefix, used){
       const ws = XLSX.utils.table_to_sheet(clone, { raw: true });
       // amounts as real numbers, so they can be added up in Excel
       if (clone.querySelector("[data-n]")) [...clone.rows].forEach((tr, y) => [...tr.cells].forEach((td, x) => { if (td.dataset.n != null) ws[XLSX.utils.encode_cell({ r: y, c: x })] = { t: "n", v: +td.dataset.n, z: "#,##0.00" }; }));
+      if (clone.querySelector("[data-i]")) [...clone.rows].forEach((tr, y) => [...tr.cells].forEach((td, x) => { if (td.dataset.i != null) ws[XLSX.utils.encode_cell({ r: y, c: x })] = { t: "n", v: +td.dataset.i }; }));
       XLSX.utils.book_append_sheet(wb, ws, name);
     });
   });
@@ -723,6 +725,7 @@ table.heatmap td.hm{width:24px;height:18px;padding:0;text-align:center;font-size
 .reghead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px;break-after:avoid}
 .regcard table{font-size:7.5pt}
 .av{display:none}
+.rg{font-weight:700}.rg.P{font-weight:400;color:var(--muted)}.rg.A{color:var(--danger)}.rg.L{color:var(--warn)}.regtab td,.regtab th{padding:3px 2px;text-align:center}.regtab td:first-child,.regtab th:first-child{text-align:left}td.num,th.num{text-align:right}.pbar{display:inline-block;width:70px;height:7px;border-radius:2px;border:1px solid var(--border);vertical-align:middle}
 .endnote{margin-top:14px;padding-top:8px;border-top:1px solid var(--border);color:var(--muted);font-size:7.5pt}
 @media screen{body{max-width:820px;margin:20px auto;padding:0 16px}}`;
 
@@ -738,7 +741,7 @@ function cleanForPdf(html){
 function buildPdfDoc(all){
   const c = repCtx(), s = db.settings;
   const tabs = all ? repTabs() : repTabs().filter(t => t[0] === ui.repTab);
-  const title = all ? tabs.some(t => !isMoneyRep(t[0])) ? "Admissions report pack" : "Money report pack" : `${tabs[0][1]} report`;
+  const title = all ? tabs.every(t => isMoneyRep(t[0])) ? "Money report pack" : tabs.every(t => isDayRep(t[0])) ? "School day report pack" : tabs.some(t => isDayRep(t[0])) ? "School report pack" : "Admissions report pack" : `${tabs[0][1]} report`;
   const period = repLabel(c, tabs[0][0]), printed = new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   const foot = `"${String(s.schoolName || "").replace(/"/g, "")} · ${title} · ${rangeLabel(c)} · Confidential – contains parent data"`;
   const logo = `<svg width="30" height="30" viewBox="0 0 512 512"><path d="M256 140 116 210l140 70 140-70z" fill="#fff"/><path d="M172 250v68c0 38 168 38 168 0v-68l-84 42z" fill="#fff" opacity=".85"/><path d="M380 218v82" stroke="#fff" stroke-width="16" stroke-linecap="round"/><circle cx="380" cy="314" r="16" fill="#fbbf24"/></svg>`;
@@ -749,12 +752,12 @@ function buildPdfDoc(all){
   drillReg.clear();   // links made while building the PDF are not needed
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(s.schoolName)} – ${esc(title)} – ${esc(todayISO())}</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <style>${PDF_CSS.replace("__FOOT__", foot).replace("size:A4;", !all && ["register", "feecol", "feedue", "spending"].includes(ui.repTab) ? "size:A4 landscape;" : "size:A4;")}</style></head><body>
+  <style>${PDF_CSS.replace("__FOOT__", foot).replace("size:A4;", !all && ["register", "feecol", "feedue", "spending", "attend", "staffatt", "leave", "timetable", "subjects", "syllabus", "items", "exams"].includes(ui.repTab) ? "size:A4 landscape;" : "size:A4;")}</style></head><body>
   <div class="cover"><div class="lg">${logo}</div><div><h1>${esc(s.schoolName)}</h1><div class="sub">${esc(title)}</div></div></div>
-  <div class="meta"><div><b>Period</b>${esc(period)}</div><div><b>Compared with</b>${c.hasPrev && (all || !["feedue", "accounts"].includes(ui.repTab)) ? esc("the " + c.prevLabel) : "—"}</div><div><b>Prepared by</b>${esc(meName() || "—")}</div><div><b>Printed</b>${esc(printed)}</div></div>
+  <div class="meta"><div><b>Period</b>${esc(period)}</div><div><b>Compared with</b>${c.hasPrev && (all || !["feedue", "accounts", ...DAY_REPS.slice(2)].includes(ui.repTab)) ? esc("the " + c.prevLabel) : "—"}</div><div><b>Prepared by</b>${esc(meName() || "—")}</div><div><b>Printed</b>${esc(printed)}</div></div>
   ${all ? `<div class="card"><h2>Contents</h2><div class="toc">${tabs.map(([, l], i) => `<div><span>${i + 1}</span>${esc(l)}</div>`).join("")}</div></div>` : ""}
   ${sections}
-  <div class="endnote">Figures come from what is recorded in the Admission Enquiry Tracker. ▲ / ▼ compare with the previous period of the same length. This document contains parents' personal data – keep it within the school.</div>
+  <div class="endnote">Figures come from what is recorded in the school tracker. ▲ / ▼ compare with the previous period of the same length. This document contains personal data. Share it only with people who may see it.</div>
   </body></html>`;
 }
 function printPdf(all){
@@ -793,6 +796,7 @@ function reportAction(act, el){
     case "rep-export": exportReports(false); return true;
     case "rep-export-all": exportReports(true); return true;
     case "rep-pdf": printPdf(false); return true;
+    case "rep-share": if (can("repPdf")) shareReport(); return true;
     case "rep-pdf-all": printPdf(true); return true;
     case "drill": drillDialog(el.dataset.k); return true;
     case "drill-open": closeDialog(); openDrawer(el.dataset.id); return true;

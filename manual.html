@@ -74,7 +74,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
   <a href="#glance">At a glance</a><a href="#workflow">The admission workflow</a><a href="#start">Getting started</a><a href="#daily">Daily routine (counsellors)</a>
   <a href="#capture">Capturing a new enquiry</a><a href="#followup">Following up</a><a href="#visits">School visits</a><a href="#admission">From visit to admission</a>
   <a href="#closing">Closing a lead</a><a href="#reception">Reception's tasks</a><a href="#partners">Partners and Marketing (view only)</a><a href="#managers">Manager and Admin tasks</a>
-  <a href="#school">Students, teachers and money</a><a href="#reports">Reports</a><a href="#emails">Report emails</a><a href="#stages">Stages reference</a><a href="#faq">Problems and questions</a>
+  <a href="#school">Students, teachers and money</a><a href="#day">Attendance, leave and timetable</a><a href="#learn">Subjects, syllabus, books and uniforms</a><a href="#exams">Exams, activities and report cards</a><a href="#reports">Reports</a><a href="#emails">Report emails</a><a href="#stages">Stages reference</a><a href="#faq">Problems and questions</a>
 </nav>
 <main>
 <h1>Admission Enquiry Tracker</h1>
@@ -94,11 +94,16 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Admin</td><td>All enquiries</td><td>Everything: users, settings, import, export, delete, reports, activity log, report emails</td><td>–</td></tr>
 <tr><td>Manager</td><td>All enquiries</td><td>Assign, follow up, reports, activity log, export, delete</td><td>Manage users or settings</td></tr>
 <tr><td>Counsellor</td><td>Own and unassigned enquiries</td><td>Add enquiries, follow up, book visits, WhatsApp, reports on their leads</td><td>Delete, export, reassign to others</td></tr>
+<tr><td>Salesman</td><td>Own and unassigned enquiries</td><td>Add enquiries, call, follow up, book visits, ask for own leave</td><td>Students, money, reports, delete, export, reassign</td></tr>
+<tr><td>Office admin</td><td>The whole office: enquiries, students, staff, salaries and money</td><td>Runs the daily work, collects fees, records expenses, timetables, exams, reports</td><td>Manage users, roles or settings; correct, cancel or delete a saved payment</td></tr>
+<tr><td>HR</td><td>Staff, salaries, staff attendance and leave</td><td>Add and change staff, mark staff attendance, answer leave, choose substitutes</td><td>Enquiries, students, fees and other money</td></tr>
+<tr><td>Teacher</td><td>Own classes only</td><td>Attendance, syllabus, exams and marks, own leave</td><td>Parents' phone numbers, money, enquiries</td></tr>
 <tr><td>Reception</td><td>All enquiries</td><td>Add enquiries, book visits, assign to counsellors</td><td>Delete, export, reports</td></tr>
 <tr><td>Accountant</td><td>Students, staff and money; no enquiries</td><td>Collect fees, record expenses, deposits, withdrawals and transfers, print receipts, export</td><td>Correct, cancel or delete a saved payment, change an opening balance</td></tr>
 <tr><td>Partner</td><td>All enquiries</td><td>View, search and filter enquiries, open details, view reports, change own password</td><td>Add, edit, delete, message, export</td></tr>
 <tr><td>Marketing</td><td>Social media enquiries only (sources set by the Admin)</td><td>View those enquiries and the reports (no Seats, Follow-ups, Visit calendar or Job pages), change own password</td><td>Add, edit, delete, message, export; other sources</td></tr>
 </table></div>
+<p><b>When somebody new starts:</b> <span class="ui">Teachers &amp; staff → + Add teacher or staff</span>, choose their work (Salesman, Admin, Accountant…) and save. The tracker then offers <span class="ui">Create a login</span> with the fitting role already chosen. For somebody who is already on the list, open them and press <span class="ui">Create login</span>. When you mark a person as left, the tracker asks to switch their login off.</p>
 <p>These are the standard rules. The Admin can change what each role may open and do in <span class="ui">Settings → Users &amp; access roles → Roles</span>, and can give one person their own access; pages a role may not open are hidden from its menu.</p>
 <p>The menu (left on a computer, bottom bar on a phone) has <b>Dashboard</b>, <b>Follow-ups</b>, <b>All enquiries</b>, <b>Visit calendar</b>, <b>Seats</b>, <b>Students</b>, <b>Teachers &amp; staff</b>, <b>Money</b>, <b>Reports</b>, <b>Activity log</b>, <b>Job enquiries</b>, <b>User manual</b> and <b>Settings</b>. On a phone the less-used pages are under <b>More</b>.</p>
 
@@ -196,6 +201,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <li><b>Call:</b> tap <span class="ui">Call</span>. On a phone it dials; the <span class="ui">Log follow-up</span> form opens for when you hang up.</li>
 <li><b>WhatsApp:</b> tap <span class="ui">WhatsApp</span>, choose a ready-made message, tap <span class="ui">Open WhatsApp</span>, press <b>Send</b> in WhatsApp, come back and save the follow-up.</li>
 <li><b>Log:</b> choose the <b>Outcome</b>, write what was said in one line, check the suggested stage and date, tap <span class="ui">Save follow-up</span>.</li>
+<li><b>Wrong entry?</b> Open the family → <span class="ui">History</span> → <span class="ui">Edit</span> next to the follow-up or note. There you can also delete it. You can change your own entries; people who may delete enquiries can change all.</li>
 </ul>
 <div class="tablewrap"><table>
 <tr><th>Outcome</th><th>What the tracker does</th></tr>
@@ -224,6 +230,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <li>Pick date and time (full slots are marked).</li>
 <li>Keep <b>Send WhatsApp confirmation</b> ticked → <span class="ui">Book visit</span> → <span class="ui">Open WhatsApp</span>.</li>
 </ol>
+<p><b>Visit is off?</b> Tap <span class="ui">Book visit</span> again → <span class="ui">Cancel this visit</span>.</p>
 <p>The stage becomes <b>Visit Scheduled</b> and the next follow-up is the day before. <b>The day before:</b> send the visit reminder. From noon the Dashboard shows how many families visiting tomorrow still need one – tap <span class="ui">Remind them now</span>, or use <span class="ui">Visit calendar → Visits tomorrow → Remind all not sent</span>. Families already reminded show <b>✓ Reminder sent</b>. At <b>5 PM</b> each counsellor also gets an email with a green <b>Send reminder</b> button for every family still waiting: it opens WhatsApp with the message ready – you press Send. <b>On the day:</b> <span class="ui">✓ Visited</span> or <span class="ui">No-show</span> (back to Interested, rebook today). <b>After:</b> send <i>Thank you after visit</i> and agree the next step.</p>
 
 <h3>Duplicate families</h3>
@@ -290,7 +297,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <ul>
 <li><b>What each role may do:</b> <span class="ui">Settings → Users &amp; access roles → Roles → Change access</span>. For each area choose <b>No access</b>, <b>View only</b>, <b>Add &amp; edit</b> or <b>Full access</b>, or open the list below it and tick single permissions. Every report has its own tick. Under Money you can also set the largest expense, refund and discount.</li>
 <li><b>Your own roles:</b> <span class="ui">Copy to a new role</span> makes one, for example “Fee collector”. To change access for one person only, press <span class="ui">Own access</span> next to their name under <b>People</b>. <b>Compare roles</b> shows everything in one table.</li>
-<li><b>Users:</b> <span class="ui">Settings → Users &amp; access roles → + Add user</span> (name, user name, role, WhatsApp, email, temporary password). Set <b>Disabled</b> to remove access at once. Type a new password to reset one.</li>
+<li><b>Users:</b> <span class="ui">Settings → Users &amp; access roles → + Add user</span> (name, user name, role, WhatsApp, email, temporary password). Set <b>Disabled</b> to remove access at once. Type a new password to reset one. <span class="ui">Delete</span> in the same window removes a login for good; everything the person entered stays. You can't delete your own login or the last Admin.</li>
 <li><b>Campaigns:</b> <span class="ui">Settings → Lists → Campaigns</span> – name each ad, open day or poster (e.g. <i>Open Day Jan, Insta KG ad Feb</i>). Staff pick them on each enquiry; QR codes and form links can carry them too. Record their cost in <span class="ui">Reports → Sources &amp; cost</span>.</li>
 <li><b>Filled by hand:</b> <span class="ui">Seats</span> page: type how many children are at school in a class but not on the Students page yet. The tracker shows the total and asks you to check it. When you add a student later, it asks if that child is already in this number.</li>
 <li><b>Admission targets:</b> <span class="ui">Seats</span> page → <b>Target</b> column: how many admissions you aim for in each class (blank = fill the seats). The Dashboard card <b>Admission target</b> shows admitted against target, how many more are needed, and each class.</li>
@@ -327,6 +334,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <li><b>Email or WhatsApp:</b> emails go to all families at once, from the school's Google account. A free Google account can send about 100 emails a day; the tracker tells you when the rest must wait. WhatsApp opens one chat after the other and you press send in each. WhatsApp can't attach a file by itself, so attach it in the chat or share it to your class groups.</li>
 <li><b>Texts:</b> <span class="ui">Settings → WhatsApp &amp; email messages</span>.</li>
 <li><b>Every payment in order:</b> <span class="ui">Money → Cash book</span>, with the balance after each one. It can be exported to Excel.</li>
+<li><b>Add, change, delete:</b> open an entry and press <span class="ui">Edit</span> or <span class="ui">Delete</span>. An account can be deleted while it has no payments, afterwards it can only be closed (closed accounts are listed under the accounts, where you can open them again). A student's fees can be deleted while nothing was paid for them. Deleted entries can be brought back in <span class="ui">Settings → Data → Deleted records</span>.</li>
 </ul>
 <p>If a saved payment is wrong, the Admin opens it and chooses:</p>
 <ul><li><span class="ui">Edit</span> to correct it. The voucher number stays, and the old and new values are in the Activity log.</li>
@@ -335,8 +343,50 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <p>Each needs a reason. To cancel or delete you also type the voucher number. A receipt with a refund can only be deleted after its refund.</p>
 <p> The <b>Fee paid</b> box on an enquiry is only a note; record the money with <span class="ui">Collect fee</span>.</p>
 
+<h2 id="day">Attendance, leave and timetable</h2>
+<h3>Set up once</h3>
+<ol>
+<li><span class="ui">Settings → School day, hours &amp; grades</span>: choose the school days, when lessons start and how long they are. Give each break a name, such as Recess or Lunch. To fix one lesson by hand, type its time; <span class="ui">Automatic</span> undoes it. Days with other times, such as a short Friday, get their own times and breaks.</li>
+<li><b>Working hours:</b> on the same page, set when staff start and finish, and after how many minutes they count as late. Other hours or part-time days are set on the person, under <span class="ui">Teachers &amp; staff → Edit</span>.</li>
+<li><span class="ui">Attendance &amp; leave → Calendar</span>: add holidays and events. Nobody is marked on a holiday.</li>
+<li><span class="ui">Attendance &amp; leave → Students → Who marks attendance?</span>: tick one or more class teachers for each class. Then only they, that day's substitute and the office can mark it. If nobody is ticked, any teacher of the class can.</li>
+<li><b>Teachers who sign in themselves:</b> the Admin adds a user with the role <b>Teacher</b>, then opens the teacher under <span class="ui">Teachers &amp; staff</span> and chooses that login. A teacher sees only their own classes.</li>
+</ol>
+<h3>Every day</h3>
+<ul>
+<li><b>Mark a class:</b> everyone starts as present. Change only who is absent, late or excused, then press <span class="ui">Save</span>. You can add a reason and, for late students, the time.</li>
+<li><b>Tell the parents:</b> press <span class="ui">Tell parent</span> next to an absent student to write to them by WhatsApp.</li>
+<li><b>Marked by mistake?</b> <span class="ui">Delete this list</span> under a saved class removes that day, and it counts as not marked.</li>
+<li><b>Staff:</b> the <b>Staff</b> tab works the same way, with time in and out if you need it. When you type the time in, the tracker marks late arrivals by itself.</li>
+<li><b>Leave:</b> a teacher asks for leave, and the Admin or Manager answers. The office can also enter leave for staff and students. Approved leave fills the attendance by itself.</li>
+<li><b>Timetable:</b> choose a class, press <span class="ui">Edit timetable</span> and tap a lesson to choose the subject and teacher. The tracker tells you if the teacher already has another class or is not available then.</li>
+<li><b>Substitutes:</b> <span class="ui">Timetable → Away &amp; substitutes</span> lists the lessons of everyone who is away. Free teachers are offered, those who teach the subject first. <span class="ui">Fill with best choice</span> does all of them at once.</li>
+<li><b>Extra classes:</b> <span class="ui">Timetable → Extra classes</span>. Add one for a single date, or every week until a date. Weekly ones leave out holidays, and <span class="ui">Skip</span> leaves out one date.</li>
+<li><b>Weekly sheet:</b> <span class="ui">Attendance &amp; leave → Weekly sheet</span> prints or shares the week of a class or of the staff, filled in or empty for writing by hand.</li>
+<li><b>Send a timetable:</b> <span class="ui">Print</span> or <span class="ui">Share</span>.</li>
+</ul>
+
+<h2 id="learn">Subjects, syllabus, books and uniforms</h2>
+<ul>
+<li><b>Subjects:</b> <span class="ui">Subjects &amp; syllabus → + Add subject</span>. Choose the teacher for each class and how many lessons a week it should have. The timetable then suggests that teacher. If your timetable already has subjects, <span class="ui">Add them with their teachers</span> fills the list.</li>
+<li><b>Syllabus:</b> <span class="ui">+ Add syllabus</span> for a class and a subject, then type or paste the chapters, one per line. You can add the planned finish date and the term after a “|”. <span class="ui">Copy from another syllabus</span> saves typing it again for the next class or year. <span class="ui">Edit details</span> moves a syllabus to another class, subject or year with its progress.</li>
+<li><b>Progress:</b> press <b>In progress</b> or <b>Done</b> next to a chapter. A chapter that is not done by its planned date is shown as behind.</li>
+<li><b>Books and uniforms:</b> <span class="ui">Students → Books &amp; uniforms</span>. Press <span class="ui">Give</span> when a student gets something, or <span class="ui">Give to all</span> above the column. Press it again to change the date, size or number of pieces. It also shows on the student.</li>
+<li><b>Which items:</b> the Admin sets them in <span class="ui">Settings → Lists</span>, with the number of pieces and the classes that need them.</li>
+</ul>
+
+<h2 id="exams">Exams, activities and report cards</h2>
+<ul>
+<li><b>Add:</b> <span class="ui">Exams &amp; activities → + Add exam or activity</span>. Tick the classes and subjects; one entry is made for each. Choose marks, words (Excellent, Good…) or no grade.</li>
+<li><b>Enter marks:</b> open the entry, type the marks and press <span class="ui">Save marks</span>. Enter jumps to the next student. Tick <b>Absent</b> for who was not there; it is not counted.</li>
+<li><b>Results:</b> the tab <b>Results &amp; report cards</b> shows each student's result in every subject. An exam with weight 2 counts twice as much as a test with weight 1.</li>
+<li><b>Report cards:</b> print or share one student or the whole class. There is room for remarks and signatures.</li>
+<li><b>Weekly activities:</b> prints or shares a class's week: holidays, events, exams, activities, extra classes and planned chapters.</li>
+<li><b>Grades, terms and pass mark:</b> <span class="ui">Settings → School day, hours &amp; grades</span>.</li>
+</ul>
+
 <h2 id="reports">Reports</h2>
-<p>Pick a period, then a group (Summary, Follow-up &amp; visits, Marketing, Admissions, Money, Data check) and a report inside it. On a phone, choose from the Report list. <b>Click any underlined number</b> to see the families behind it. ▲ green / ▼ red compares with the previous period.</p>
+<p>Pick a period, then a group (Summary, Follow-up &amp; visits, Marketing, Admissions, Money, School day, Learning &amp; items, Data check) and a report inside it. On a phone, choose from the Report list. <b>Click any underlined number</b> to see the families behind it. ▲ green / ▼ red compares with the previous period.</p>
 <div class="tablewrap"><table>
 <tr><th>Tab</th><th>Answers</th></tr>
 <tr><td>Overview</td><td>How many enquiries, visits and admissions, from which sources?</td></tr>
@@ -360,8 +410,17 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Fees due</td><td>Who owes how much today, how long it is overdue, by class and by month; discounts; students without fees</td></tr>
 <tr><td>Expenses</td><td>By category, month, person paid and staff member, with every payment</td></tr>
 <tr><td>Accounts</td><td>Each cash box and bank account: start, in, out, end; month by month and day by day; transfers and cancelled payments</td></tr>
+<tr><td>Student attendance</td><td>Present, absent, late and excused by class, student and month, the class register, and days nobody marked</td></tr>
+<tr><td>Staff attendance</td><td>The same for teachers and staff</td></tr>
+<tr><td>Leave</td><td>Who was away, why and for how many days; leave used and left</td></tr>
+<tr><td>Timetable &amp; substitutes</td><td>Lessons of each teacher, who stood in for whom, lessons without a teacher</td></tr>
+<tr><td>Subjects &amp; teachers</td><td>Who teaches what; subjects without a teacher; planned lessons against the timetable</td></tr>
+<tr><td>Syllabus progress</td><td>How far each class is, what is behind and what is due next</td></tr>
+<tr><td>Exams &amp; grades</td><td>Averages by class, subject and student, grades, who is below the pass mark, and which marks are missing</td></tr>
+<tr><td>Books &amp; uniforms</td><td>What each student got, what is still missing, and when it was given</td></tr>
 </table></div>
 <p><b>Money reports</b> are for the Admin and the Accountant. For other roles, the Admin ticks each report in <span class="ui">Settings → Users &amp; access roles</span>, under Money. They have their own filters (class, account). In Excel the amounts are real numbers.</p>
+<p><b>Share:</b> makes a PDF of the open report with your filters and opens WhatsApp or email with a short message. On a phone you can send the PDF straight to any app. On a computer it is downloaded and you attach it yourself. With one student or one teacher chosen, their contacts are offered.</p>
 <p><b>Filters:</b> class, source, counsellor and academic year, plus stage, campaign, siblings and transport under <span class="ui">More filters</span>. They change every figure, the comparison with the previous period, Excel and PDF, and stay on until you clear them. Two things always count the whole school: the seat forecast table and advertising spend. Report emails are not filtered.</p>
 <p>The Enquiry register also has type, number of follow-ups and order. Its PDF prints on <b>landscape</b> A4 so all columns fit.</p>
 <p><b>Excel</b> saves the open tab and <b>All reports to Excel</b> saves every tab (Admins, Managers and Accountants). <b>PDF</b> makes a designed A4 document of the open tab; <b>All reports PDF</b> makes one document with a cover, a contents page and every report on its own page, with page numbers. In the print window choose <b>Save as PDF</b> as the printer.</p>

@@ -5,10 +5,11 @@
    here they only decide what is shown. tests.html compares the two lists.
    A role is a list of permission keys. "v2" in a saved list marks the detailed keys used since December 2026.
    ===================================================================== */
-const REPORT_KEYS = ["overview", "trends", "register", "followup", "visits", "pipeline", "staff", "timing", "sources", "campaigns", "areas", "classes", "forecast", "lost", "nextyear", "quality", "profit", "feecol", "feedue", "spending", "accounts"];
+const REPORT_KEYS = ["overview", "trends", "register", "followup", "visits", "pipeline", "staff", "timing", "sources", "campaigns", "areas", "classes", "forecast", "lost", "nextyear", "quality", "profit", "feecol", "feedue", "spending", "accounts", "attend", "staffatt", "leave", "timetable", "subjects", "syllabus", "items", "exams"];
 // reports about money need the matching money permission; all others need enquiries
 const MONEY_REPORTS = { rep_profit: ["accView"], rep_feecol: ["feesView"], rep_feedue: ["feesView"], rep_spending: ["expView"], rep_accounts: ["accView"] };
-const ALL_REPORTS = REPORT_KEYS.map(k => "rep_" + k), LEAD_REPORTS = ALL_REPORTS.filter(k => !(k in MONEY_REPORTS));
+const SCHOOL_REPORTS = { rep_attend: ["attView"], rep_staffatt: ["sattView"], rep_leave: ["leaveView"], rep_timetable: ["ttView"], rep_subjects: ["ttView"], rep_syllabus: ["sylView"], rep_items: ["itemView"], rep_exams: ["examView"] };
+const ALL_REPORTS = REPORT_KEYS.map(k => "rep_" + k), LEAD_REPORTS = ALL_REPORTS.filter(k => !(k in MONEY_REPORTS) && !(k in SCHOOL_REPORTS));
 const LEAD_SCOPES = ["viewAll", "leads", "social"];     // the widest one wins
 const MONEY_VIEWS = ["feesView", "expView", "accView"];
 // key, label, level (1 = view, 2 = add & edit, 3 = full), and what it needs (any one of these)
@@ -19,12 +20,25 @@ const ACCESS = [
     ["leadAdd", "Add new enquiries", 2, LEAD_SCOPES], ["edit", "Edit enquiries, log follow-ups, call, WhatsApp, book visits", 2, LEAD_SCOPES], ["assign", "Assign enquiries to other people", 2, ["edit", "leadAdd"]],
     ["bulk", "WhatsApp many families at once", 3, ["edit"]], ["import", "Import enquiries from Excel", 3, ["leadAdd"]], ["export", "Export enquiries to Excel", 3, LEAD_SCOPES], ["delete", "Delete and merge enquiries", 3, LEAD_SCOPES]] },
   { key: "students", title: "Students", perms: [
-    ["students", "Students page", 1], ["stuContact", "See parents' phone, email and area", 1, ["students", "feesView"]], ["parentMsg", "Send fee reminders, receipts and circulars to parents", 2, ["stuContact"]],
+    ["students", "Students page", 1], ["stuContact", "See parents' phone, email and area", 1, ["students", "feesView", "stuOwn"]], ["parentMsg", "Send fee reminders, receipts and circulars to parents", 2, ["stuContact"]],
     ["stuAdd", "Add and enrol students", 2, ["students"]], ["stuEdit", "Edit students, mark as left", 2, ["students"]],
     ["stuImport", "Import students from Excel", 3, ["stuAdd"]], ["stuExport", "Export students to Excel", 3, ["students"]], ["stuDelete", "Delete students who have no payments", 3, ["students"]]] },
   { key: "staff", title: "Teachers & staff", perms: [
     ["teachers", "Teachers & staff page", 1], ["staffAdd", "Add teachers and staff", 2, ["teachers"]], ["staffEdit", "Edit teachers and staff", 2, ["teachers"]],
     ["salary", "See salaries and who was paid", 3, ["teachers", "expView"]], ["staffDelete", "Delete staff who have no payments", 3, ["teachers"]]] },
+  { key: "daily", title: "Attendance, leave & timetable", perms: [
+    ["attView", "See student attendance", 1, ["students", "stuOwn"]], ["sattView", "See staff attendance", 1, ["teachers"]], ["leaveView", "See everyone's leave", 1, ["teachers"]], ["ttView", "See subjects, timetables, who is away and the substitutes", 1],
+    ["stuOwn", "For teachers: see the students of their own classes (without the Students page)", 1],
+    ["attMark", "Mark student attendance and student leave", 2, ["attView"]], ["sattMark", "Mark staff attendance", 2, ["sattView"]], ["leaveOwn", "Ask for own leave (needs a login linked to the staff member)", 2], ["leaveOk", "Record, approve and refuse staff leave", 2, ["leaveView"]], ["subSet", "Choose substitute teachers", 2, ["ttView"]],
+    ["ttEdit", "Change subjects, their teachers, timetables, extra classes and when teachers are available", 3, ["ttView"]], ["calEdit", "Change the school calendar (holidays, exams, events)", 3, ["attView", "ttView"]],
+    ...["attend", "staffatt", "leave", "timetable"].map(k => ["rep_" + k, "rep_" + k, 1, SCHOOL_REPORTS["rep_" + k]])] },
+  { key: "learn", title: "Syllabus, exams, books & uniforms", perms: [
+    ["sylView", "See the syllabus and its progress", 1], ["itemView", "See which books and uniforms students got", 1, ["students"]],
+    ["examView", "See exams, activities, marks and report cards", 1],
+    ["sylMark", "Update the progress of the syllabus", 2, ["sylView"]], ["itemGive", "Mark books and uniforms as given", 2, ["itemView"]],
+    ["examMark", "Enter marks and grades", 2, ["examView"]], ["examEdit", "Add, change and delete exams and activities", 3, ["examView"]],
+    ["sylEdit", "Add, change and delete a syllabus", 3, ["sylView"]],
+    ...["subjects", "syllabus", "items", "exams"].map(k => ["rep_" + k, "rep_" + k, 1, SCHOOL_REPORTS["rep_" + k]])] },
   { key: "money", title: "Money", perms: [
     ["feesView", "See students' fees, receipts and who owes", 1], ["expView", "See expenses", 1], ["accView", "See account balances and the cash book (shows every payment)", 1], ["useSign", "Print vouchers with the school's signature and stamp", 1, MONEY_VIEWS],
     ["feeAdd", "Collect fees and give receipts", 2, ["feesView"]], ["feeSet", "Set a student's fees and discounts", 2, ["feesView"]], ["expAdd", "Record expenses (salaries also need “See salaries”)", 2, ["expView"]],
@@ -37,14 +51,18 @@ const ACCESS = [
 ];
 const PERMS = ACCESS.flatMap(a => a.perms);
 const ALL_PERMS = [...LEAD_SCOPES, ...PERMS.map(p => p[0])];
-const permLabel = k => k.startsWith("rep_") ? (k in MONEY_REPORTS ? "Report: " : "") + (REPORT_TABS.find(t => "rep_" + t[0] === k) || [, k])[1] : (PERMS.find(p => p[0] === k) || [, k])[1];
+const permLabel = k => k.startsWith("rep_") ? (k in MONEY_REPORTS || k in SCHOOL_REPORTS ? "Report: " : "") + (REPORT_TABS.find(t => "rep_" + t[0] === k) || [, k])[1] : (PERMS.find(p => p[0] === k) || [, k])[1];
 const LEAD_PAGES = ["leadFee", "followups", "visits", "seats", "jobs"], REPS_NO_SEATS = LEAD_REPORTS.filter(k => k !== "rep_classes");
 const ROLES = {
   Admin:      ["settings", "users", ...ALL_PERMS.filter(k => k !== "leads" && k !== "social")],
-  Manager:    ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "bulk", "import", "export", "delete", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "stuExport", "stuDelete", "teachers", "staffAdd", "staffEdit", "staffDelete", ...LEAD_REPORTS, "repPdf", "repExport", "activity", "actExport"],
+  Manager:    ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "bulk", "import", "export", "delete", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "stuExport", "stuDelete", "teachers", "staffAdd", "staffEdit", "staffDelete", "attView", "attMark", "sattView", "sattMark", "leaveView", "leaveOk", "ttView", "subSet", "ttEdit", "calEdit", "sylView", "sylMark", "sylEdit", "itemView", "itemGive", "examView", "examMark", "examEdit", ...LEAD_REPORTS, ...Object.keys(SCHOOL_REPORTS), "repPdf", "repExport", "activity", "actExport"],
   Counsellor: ["leads", ...LEAD_PAGES, "leadAdd", "edit", "bulk", ...LEAD_REPORTS, "repPdf"],
-  Reception:  ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport"],
-  Accountant: ["students", "stuContact", "parentMsg", "stuExport", "teachers", "salary", "feesView", "expView", "accView", "useSign", "feeAdd", "feeSet", "expAdd", "incomeAdd", "transfer", "payPast", "numEdit", "refund", "planEdit", "moneyExport", ...Object.keys(MONEY_REPORTS), "repPdf", "repExport"],
+  Reception:  ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "attView", "attMark", "ttView", "sylView", "itemView", "itemGive", "rep_items"],
+  Accountant: ["students", "stuContact", "parentMsg", "stuExport", "teachers", "salary", "feesView", "expView", "accView", "useSign", "feeAdd", "feeSet", "expAdd", "incomeAdd", "transfer", "payPast", "numEdit", "refund", "planEdit", "moneyExport", ...Object.keys(MONEY_REPORTS), "sattView", "leaveView", "rep_staffatt", "rep_leave", "repPdf", "repExport"],
+  Teacher:    ["stuOwn", "attView", "attMark", "leaveOwn", "ttView", "sylView", "sylMark", "sylEdit", "examView", "examMark", "examEdit"],
+  Salesman:   ["leads", "leadFee", "followups", "visits", "leadAdd", "edit", "leaveOwn"],
+  HR:         ["teachers", "staffAdd", "staffEdit", "salary", "sattView", "sattMark", "leaveView", "leaveOk", "leaveOwn", "ttView", "subSet", "rep_staffatt", "rep_leave", "rep_timetable", "repPdf", "repExport"],
+  "Office admin": ALL_PERMS.filter(k => ["leads", "social", "stuOwn", "payVoid", "payEdit", "payDelete"].indexOf(k) < 0),
   Partner:    ["viewAll", ...LEAD_PAGES, ...LEAD_REPORTS, "repPdf"],
   Marketing:  ["social", "leadFee", ...REPS_NO_SEATS, "repPdf"]
 };
@@ -54,6 +72,10 @@ const ROLE_INFO = {
   Counsellor: "Own and unassigned enquiries: follow up, book visits, send messages",
   Reception: "Adds enquiries, books visits, assigns them and enrols students",
   Accountant: "Students, staff, money and the money reports. Cannot change, cancel or delete a saved payment. Does not see enquiries",
+  Teacher: "Marks attendance for the classes they teach, keeps their syllabus up to date, adds exams and marks, sees the timetable and asks for leave. Sees no parents' phone numbers, fees or enquiries",
+  Salesman: "Own and unassigned enquiries only: add, call, follow up and book visits. No students, money, reports or exports",
+  HR: "Staff records, salaries, staff attendance, leave and substitutes. No enquiries, students or other money",
+  "Office admin": "Runs the whole office, with money and salaries. Cannot change users, roles or settings, or cancel, correct or delete saved payments",
   Partner: "Looks at all enquiries and reports. Changes nothing",
   Marketing: "Looks at social media enquiries and reports (sources are set in Settings → Lists). Changes nothing"
 };
@@ -92,11 +114,11 @@ const roleNames = () => [...Object.keys(ROLES), ...Object.keys((db.settings || {
 const roleLimits = r => (own(db.settings.roleLimits, r) && db.settings.roleLimits[r]) || {};
 const myLimit = k => { const v = syncOn() && role() !== "Admin" ? roleLimits(role())[k] : ""; return v === "" || v == null ? Infinity : cents(v); };
 // "page" permissions made of several keys
-const ANY_OF = { reports: ALL_REPORTS, money: MONEY_VIEWS, anyLeads: LEAD_SCOPES };
+const ANY_OF = { reports: ALL_REPORTS, money: MONEY_VIEWS, anyLeads: LEAD_SCOPES, day: ["attView", "sattView", "leaveView", "leaveOwn"], learn: ["ttView", "sylView"] };
 const hasPerm = (r, p) => { const P = permsOf(r); return ANY_OF[p] ? ANY_OF[p].some(k => P.includes(k)) : P.includes(p); };
 // people enquiries can be assigned to, and people who work on their own enquiries only
-const takesLeads = r => ["Admin", "Manager", "Counsellor"].includes(r) || (isCustomRole(r) && permsOf(r).includes("edit"));
-const ownWork = r => r === "Counsellor" || (isCustomRole(r) && permsOf(r).includes("leads"));
+const takesLeads = r => ["Admin", "Office admin", "Manager", "Counsellor", "Salesman"].includes(r) || (isCustomRole(r) && permsOf(r).includes("edit"));
+const ownWork = r => r === "Counsellor" || r === "Salesman" || (isCustomRole(r) && permsOf(r).includes("leads"));
 const areaPerms = (a, P) => a.perms.map(p => p[0]).filter(k => P.includes(k));
 const SCOPE_TEXT = { "": "None", social: "Social media enquiries only", leads: "Own and unassigned", viewAll: "Everyone's" };
 const scopeOf = P => LEAD_SCOPES.find(k => P.includes(k)) || "";
@@ -157,7 +179,7 @@ function drawRole(){
   box.innerHTML = ACCESS.map(a => { const lv = levelOf(a, P), on = areaPerms(a, P).length;
     return `<section class="rarea"><div class="rahead"><h3>${esc(a.title)}</h3><div class="lvseg" role="group" aria-label="${esc(a.title)}">${LEVELS.filter(([v]) => a.key !== "activity" || v !== "2").map(([v, l]) => `<button type="button" data-act="role-level" data-area="${a.key}" data-v="${v}" aria-pressed="${v === lv}">${levelText(v, a.key)}</button>`).join("")}</div></div>
       ${a.key === "leads" ? `<label class="flabel rscope">Which enquiries<select data-rscope>${["", "social", "leads", "viewAll"].map(k => `<option value="${k}" ${k === scopeOf(P) ? "selected" : ""}>${SCOPE_TEXT[k]}</option>`).join("")}</select></label>` : ""}
-      ${a.key === "reports" ? `<p class="hint">${scopeOf(P) ? `Reports count only the enquiries this role can see: <b>${SCOPE_TEXT[scopeOf(P)].toLowerCase()}</b>.` : "These reports are made from enquiries. Allowing one also lets this role see its own and unassigned enquiries. The reports about fees, expenses and accounts are under Money."}</p>` : ""}
+      ${a.key === "reports" ? `<p class="hint">${scopeOf(P) ? `Reports count only the enquiries this role can see: <b>${SCOPE_TEXT[scopeOf(P)].toLowerCase()}</b>.` : "These reports are made from enquiries. Allowing one also lets this role see its own and unassigned enquiries. Reports about fees, expenses and accounts are under Money; reports about attendance, leave and timetables have their own area."}</p>` : ""}
       <details ${roleDraft.open[a.key] || lv === "x" ? "open" : ""} data-area="${a.key}"><summary>${on} of ${a.perms.length} allowed${lv === "x" ? " · custom" : ""}</summary><div class="permgrid">${a.perms.map(([k, , , need]) => `<label class="rowck"><input type="checkbox" data-rperm="${k}" ${P.includes(k) ? "checked" : ""}><span>${esc(permLabel(k))}${need && !need.some(n => P.includes(n)) && !(need === LEAD_SCOPES) ? ` <span class="hint">also ticks “${esc(LEAD_SCOPES.includes(need[0]) ? "Own and unassigned" : permLabel(need[0]))}”</span>` : ""}</span></label>`).join("")}</div>
       ${a.key === "money" ? `<div class="limits">${LIMITS.map(([k, l]) => `<label>${l} (${esc(db.settings.currency)})<input type="text" inputmode="decimal" data-rlimit="${k}" value="${esc(roleDraft.limits[k] == null ? "" : roleDraft.limits[k])}" placeholder="No limit"></label>`).join("")}</div>` : ""}</details></section>`; }).join("");
   box.closest(".dlg-b").scrollTop = y;

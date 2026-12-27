@@ -26,7 +26,7 @@ const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 // what each role may see and do is in access.js
 // actions that change data or contact families – blocked for view-only roles
 const ADD_ACTS = new Set(["new","paste","paste-go","paste-clip","bulk-save"]);
-const EDIT_ACTS = new Set(["fr-send","resched","fresched","edit","log","call","wa","wa-send","book","visited","noshow","snooze","stage","to-adm","to-job",
+const EDIT_ACTS = new Set(["hist-edit","hist-del","visit-del","fr-send","resched","fresched","edit","log","call","wa","wa-send","book","visited","noshow","snooze","stage","to-adm","to-job",
   "mark-job","note-save","sel","sel-all","bulk-sel","bulk-ids","bulk-send","daily-lists"]);
 const ACT_NEEDS = { delete: "delete", merge: "delete", import: "import", restore: "settings", "clear-all": "settings", backup: "settings", "copy-show": "settings", "copy-all": "settings", "copy-back": "settings", "spend-add": "settings", "spend-del": "settings", "export-xlsx": "export", "drill-export": "export", "act-export": "actExport",
   "bulk-sel": "bulk", "bulk-ids": "bulk", "bulk-send": "bulk", "rep-export": "repExport", "rep-export-all": "repExport", "rep-pdf": "repPdf", "rep-pdf-all": "repPdf" };
@@ -54,6 +54,11 @@ const DEFAULT_SETTINGS = {
   blockPastFollowUp: true,
   currentYear: "", expenseCats: "Salaries, Rent, Electricity & water, Internet & phone, Transport & fuel, Books & supplies, Cleaning, Repairs, Marketing, Government fees, Bank charges, Other",
   incomeCats: "Registration fee, Books & uniform, Transport, Events, Other",
+  dayPlan: { week: { 1: 7, 2: 7, 3: 7, 4: 7, 5: 7, 6: 0, 0: 0 }, start: "08:00", mins: 45, breaks: [{ name: "Recess", after: 3, mins: 20 }] },
+  workPlan: { in: "07:30", out: "15:00", grace: 10 },
+  terms: "Term 1, Term 2, Term 3", gradeScale: "A+ | 90\nA | 80\nB | 70\nC | 60\nD | 50\nF | 0", gradeWords: "Excellent, Very good, Good, Needs practice", passMark: 50,
+  itemList: "Uniform | 2\nSports uniform\nTextbooks\nNotebooks\nSchool bag\nID card",
+  leaveTypes: "Sick leave | 15\nCasual leave | 10\nEmergency leave | 5\nUnpaid leave | | unpaid",
   avgFee: "", stuckDays: 10, reportEmails: "", reportRecipients: [], spend: [], stageProb: {},
   tpl: {
     "First reply": "Dear {name}, thank you for your admission enquiry{for_class} at {school}. We would be happy to share details and invite you for a school visit. When would be a convenient time to talk?",
@@ -107,6 +112,8 @@ function mergeSettings(s){
   out.reportRecipients = Array.isArray(s.reportRecipients) ? s.reportRecipients
     : list(s.reportEmails).map(email => ({ email, freq: "weekly", sections: ["all"] }));
   out.stageProb = Object.assign({}, s.stageProb || {});
+  out.dayPlan = Object.assign({}, JSON.parse(JSON.stringify(DEFAULT_SETTINGS.dayPlan)), s.dayPlan || {});
+  out.workPlan = Object.assign({}, DEFAULT_SETTINGS.workPlan, s.workPlan || {});
   if (!Array.isArray(out.visitDays)) out.visitDays = DEFAULT_SETTINGS.visitDays.slice();
   if (out.counsellors && !/[\n|]/.test(out.counsellors) && out.counsellors.includes(",")) out.counsellors = list(out.counsellors).join("\n");
   return out;
@@ -167,7 +174,7 @@ function merge3(base, mine, theirs){
   const out = {};
   for (const k of new Set([...Object.keys(theirs || {}), ...Object.keys(mine || {})])) {
     const b = (base || {})[k], m = mine[k], t = theirs[k], put = v => { if (v !== undefined) out[k] = v; };
-    if (k === "history" && Array.isArray(m) && Array.isArray(t)) { const ids = new Set(m.map(h => h.id)); put([...m, ...t.filter(h => !ids.has(h.id))].sort((x, y) => String(x.at || x.date).localeCompare(String(y.at || y.date)))); }
+    if (k === "history" && Array.isArray(m) && Array.isArray(t)) { const O = new Map((Array.isArray(b) ? b : []).map(h => [h.id, h])), M = new Map(m.map(h => [h.id, h])), T = new Map(t.map(h => [h.id, h])); put([...m.filter(h => T.has(h.id) || !O.has(h.id) || J(h) !== J(O.get(h.id))).map(h => T.has(h.id) && O.has(h.id) && J(h) === J(O.get(h.id)) ? T.get(h.id) : h), ...t.filter(h => !M.has(h.id) && (!O.has(h.id) || J(h) !== J(O.get(h.id))))].sort((x, y) => String(x.at || x.date).localeCompare(String(y.at || y.date)))); }
     else if (J(m) === J(b)) put(t);
     else if (J(t) === J(b) || J(m) === J(t)) put(m);
     else if (isObj(m) && isObj(t)) put(merge3(isObj(b) ? b : {}, m, t));
@@ -200,8 +207,8 @@ function settingsChanged(){
 }
 const SET_LABEL = { schoolName: "School name", country: "Country code", academicYear: "Admission year", currentYear: "Current school year", currency: "Currency", schoolWhatsApp: "School WhatsApp", hrEmail: "HR email", formUrl: "Form web address", alertEmail: "Alert email", counsellors: "Staff list", sources: "Lead sources", classes: "Classes",
   lostReasons: "Lost reasons", docsList: "Documents checklist", campaigns: "Campaigns", marketingSources: "Marketing sources", jobKeywords: "Job keywords", visitDays: "Visit days", visitSlots: "Visit times", slotCapacity: "Families per slot", filled: "Filled seats typed by hand", seats: "Seats", targets: "Targets", swapDates: "Fix swapped Excel dates", blockPastFollowUp: "Block past follow-up dates",
-  ptpl: "Message to parents", expenseCats: "Expense categories", incomeCats: "Income categories", avgFee: "Average fee", stuckDays: "Stuck after days", reportRecipients: "Report emails", spend: "Advertising spend", stageProb: "Chance per stage", tpl: "WhatsApp message", voucher: "Vouchers", numMode: "voucher numbers", prefix: "number starts with", start: "continue from number", show: "print", titles: "heading" };
-const SET_LISTS = new Set(["sources", "classes", "lostReasons", "docsList", "campaigns", "marketingSources", "jobKeywords", "visitSlots", "expenseCats", "incomeCats"]);
+  ptpl: "Message to parents", expenseCats: "Expense categories", incomeCats: "Income categories", avgFee: "Average fee", stuckDays: "Stuck after days", reportRecipients: "Report emails", spend: "Advertising spend", stageProb: "Chance per stage", tpl: "WhatsApp message", dayPlan: "School week", week: "lessons on weekday", mins: "minutes", breaks: "breaks", leaveTypes: "Types of leave", workPlan: "Staff working hours", grace: "minutes before it counts as late", alt: "other times on some days", times: "typed times", days: "on days", terms: "Terms", gradeScale: "Grades", gradeWords: "Grades in words", passMark: "Pass mark", itemList: "Books, uniforms and other items", voucher: "Vouchers", numMode: "voucher numbers", prefix: "number starts with", start: "continue from number", show: "print", titles: "heading" };
+const SET_LISTS = new Set(["sources", "classes", "lostReasons", "docsList", "campaigns", "marketingSources", "jobKeywords", "visitSlots", "expenseCats", "incomeCats", "terms", "gradeWords"]);
 function settingsDiff(a, b){
   const out = [], one = (k, x, y, path) => {
     if (J(x) === J(y)) return;
@@ -503,6 +510,8 @@ async function pull(quiet){
     // leads this user can no longer see (e.g. reassigned to another counsellor) are removed from this device
     if (r.scoped) for (const id of [...map.keys()]) if (!remoteIds.has(id) && !dirty.has(id)) map.delete(id);
     db.leads = [...map.values()];
+    if (db.scope != null && r.scope != null && db.scope !== r.scope) pull.n = 0;      // a teacher got other classes: next time download everything
+    db.scope = r.scope; db.daily = !!r.daily;
     db.schoolReady = !!r.school; db.seatInfo = r.seatInfo || null;
     if (r.school) {
       const mine = new Set(db.recDirty), goneQ = new Set(db.recDel), M = new Map(db.recs.map(x => [x.id, x])), got = new Set();
@@ -592,6 +601,8 @@ async function logout(){
   if (Object.values(noteDraft).some(x => x.trim()) && !confirm("You typed a quick note that is not saved yet. Sign out without it?")) return;
   noteDraft = {};
   if (dlgDirty && !leaveDialog()) return;
+  if (Object.keys(ui.attD || {}).length + Object.keys(ui.exD || {}).length && !confirm("There is attendance or there are marks typed but not saved yet. Sign out and lose this?")) return;
+  ui.attD = {}; ui.exD = {}; saveUI();
   if (!await sendAll() && unsent()) {
     if (!confirm(`${unsent()} change${unsent() === 1 ? " has" : "s have"} not reached the shared sheet yet (no internet?).\n\nOK = sign out and take them off this device (a backup file with them is downloaded first)\nCancel = stay signed in, so they are sent when the internet is back`)) return;
     backupFile("unsent");
@@ -947,18 +958,18 @@ function renderBadges(){
   if (me) me.innerHTML = `<option value="">${syncOn() ? "Everyone" : "Everyone"}</option>` + staffNames().map(n => `<option ${n === local.me ? "selected" : ""}>${esc(n)}</option>`).join("");
   renderSyncBadge();
 }
-const VIEW_PERM = { reports: "reports", activity: "activity", followups: "followups", calendar: "visits", seats: "seats", jobs: "jobs", students: "students", staff: "teachers", money: "money" };
+const VIEW_PERM = { reports: "reports", activity: "activity", followups: "followups", calendar: "visits", seats: "seats", jobs: "jobs", students: "students", staff: "teachers", money: "money", day: "day", tt: "ttView", learn: "learn", exam: "examView" };
 const noLeads = () => !can("anyLeads");   // e.g. accountants work without the enquiry pages
 function render(){
   if (VIEW_PERM[ui.view] && !can(VIEW_PERM[ui.view])) ui.view = "dashboard";
-  if (noLeads() && ["dashboard", "leads"].includes(ui.view)) ui.view = can("money") ? "money" : can("students") ? "students" : can("teachers") ? "staff" : can("activity") ? "activity" : "settings";
+  if (noLeads() && ["dashboard", "leads"].includes(ui.view)) ui.view = can("stuOwn") && can("day") ? "day" : can("money") ? "money" : can("students") ? "students" : can("teachers") ? "staff" : can("day") ? "day" : can("ttView") ? "tt" : can("activity") ? "activity" : "settings";
   document.body.classList.toggle("noleads", noLeads());
   document.querySelectorAll(".nav button[data-view], .tabbar button[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === ui.view));
-  const tm = $("#tab-more"); if (tm) tm.classList.toggle("active", ["seats","reports","jobs","settings","activity","students","staff","money"].includes(ui.view));
+  const tm = $("#tab-more"); if (tm) tm.classList.toggle("active", ["seats","reports","jobs","settings","activity","students","staff","money",...(noLeads() ? [] : ["day","tt"]),"learn","exam"].includes(ui.view));
   if (sel.size) { const have = new Set(db.leads.map(l => l.id)); sel = new Set([...sel].filter(id => have.has(id))); }
   renderBadges();
   const v = { dashboard: renderDashboard, followups: renderFollowups, leads: renderLeads, calendar: renderCalendar, seats: renderSeats,
-    reports: renderReports, jobs: renderJobs, settings: renderSettings, activity: renderActivity, students: renderStudents, staff: renderStaff, money: renderMoney }[ui.view] || renderDashboard;
+    reports: renderReports, jobs: renderJobs, settings: renderSettings, activity: renderActivity, students: renderStudents, staff: renderStaff, money: renderMoney, day: renderDay, tt: renderTT, learn: renderLearn, exam: renderExams }[ui.view] || renderDashboard;
   $("#main").innerHTML = v();
   if (ui.view === "settings") { drawQR(); drawVoucherSample(); }
   if (drawerId) renderDrawer();
@@ -1033,7 +1044,7 @@ function renderDashboard(){
     ${can("seats") ? `<div class="card"><h2>Admission target${seatYear() !== "__all" ? ` · ${esc(seatYear())}` : ""}</h2>${targetCard()}</div>` : ""}
     ${can("seats") ? `<div class="card"><h2>Seats filled</h2>${seatMini()}</div>` : ""}
   </div>
-  ${schoolTiles()}`;
+  ${dayTiles()}${schoolTiles()}`;
 }
 
 /* ----- shared by Follow-ups, All enquiries and Reports: section tabs and the filter bar.
@@ -1344,7 +1355,7 @@ function activityRows(){
   // what this device has not sent yet is shown as well
   return [...db.actQ.filter(a => (!from || a.at >= from) && (!to || a.at < to)).reverse(), ...actCache.rows];
 }
-const ACT_AREAS = [["money", "Money in and out", /^(Money|Payment|Voucher|Account|Fee|Student fees)/], ["school", "Students and staff", /^(Student(?! fees)|Staff)/], ["setup", "Settings, roles and users", /^(Settings|Role|User|Backup|Test report|Setup|Admin)/], ["sign", "Signing in", /sign|password|log ?in|log ?out/i], ["out", "Exports and prints", /^(Export|Print|Voucher (printed|PDF|sent)|Backup d)/], ["undo", "Deleted, cancelled, refused", /delete|cancel|refused|brought back|removed/i]];
+const ACT_AREAS = [["money", "Money in and out", /^(Money|Payment|Voucher|Account|Fee|Student fees)/], ["school", "Students and staff", /^(Student(?! fees)|Staff(?! attendance))/], ["day", "Attendance, timetable, exams, items", /^(Attendance|Staff attendance|Leave|Calendar|Timetable|Substitute|Absence|Subject|Syllabus|Items given|Exam|Extra class)/], ["setup", "Settings, roles and users", /^(Settings|Role|User|Backup|Test report|Setup|Admin)/], ["sign", "Signing in", /sign|password|log ?in|log ?out/i], ["out", "Exports and prints", /^(Export|Print|Shared|Timetable printed|Voucher (printed|PDF|sent)|Backup d)/], ["undo", "Deleted, cancelled, refused", /delete|cancel|refused|brought back|removed/i]];
 const inArea = (r, k) => k === "lead" ? !ACT_AREAS.some(a => a[0] !== "undo" && a[2].test(r.type)) : ACT_AREAS.find(a => a[0] === k)[2].test(r.type);
 function activityShown(rows){
   const q = ui.actQ.trim().toLowerCase(), area = ui.actArea === "lead" || ACT_AREAS.some(a => a[0] === ui.actArea) ? ui.actArea : "";
@@ -1394,32 +1405,52 @@ function usersSection(){
     `<span class="acts"><button class="btn sm" data-act="user-edit" data-u="${esc(u.username)}">Edit</button>${u.role === "Admin" ? "" : `<button class="btn sm" data-act="role-own" data-u="${esc(u.username)}">Own access</button>`}</span>`]))}
     <div class="acts" style="margin-top:10px"><button class="btn primary" data-act="user-edit">+ Add user</button></div>`);
 }
-function userForm(username){
+// a login for somebody on the staff list, with the role that fits their work
+const ROLE_FOR = { Teacher: "Teacher", Admin: "Office admin", Office: "Reception", Reception: "Reception", Accountant: "Accountant", Salesman: "Salesman", HR: "HR" };
+const mayLogins = () => syncOn() && can("users");
+async function staffLogin(id){
+  const s = recById(id); if (!s || !mayLogins()) return;
+  try { const r = await api("users"); usersCache = r.users || []; } catch (e) { toast("Could not load the users. Check the internet and try again."); return; }
+  const parts = s.name.toLowerCase().normalize("NFD").replace(/[^a-z0-9 ]/g, "").split(" ").filter(Boolean), base = ((parts[0] || "user") + (parts.length > 1 ? "." + parts[parts.length - 1] : "")).slice(0, 26).padEnd(3, "0"); let un = base; for (let i = 2; usersCache.some(u => u.username === un); i++) un = base + i;
+  userForm(null, { staffId: id, name: s.name, username: un, phone: s.phone, email: s.email, role: ROLE_FOR[s.staffType] || "" });
+}
+// after somebody left: their login must not stay open
+async function closeLogin(name){
+  if (!mayLogins() || !name || name === meName()) return;
+  try { const r = await api("users"); usersCache = r.users || []; const u = usersCache.find(x => x.name === name && x.active); if (!u) return;
+    if (!confirm(`${name} can still sign in as “${u.username}”. Switch this login off now?`)) return;
+    await api("saveUser", { user: { username: u.username, name: u.name, role: u.role, active: false, phone: u.phone, email: u.email }, isNew: false }); usersCache = null; toast(`${name} can't sign in any more`); }
+  catch (e) { alert(`The login of ${name} is still on: ${e.message}. Switch it off in Settings → Users & access roles.`); }
+}
+function userForm(username, pre){
   const u = username && Array.isArray(usersCache) ? usersCache.find(x => x.username === username) : null;
+  const c = u || pre || {};
   showDialog(`<form method="dialog" id="userform">
   <div class="dlg-h"><b>${u ? "Edit user" : "Add user"}</b><button type="button" class="x" data-act="close-dlg">×</button></div>
   <div class="dlg-b"><div class="form">
-    <label>Full name<input type="text" name="name" required value="${esc(u ? u.name : "")}"></label>
-    <label>User name (for signing in)<input type="text" name="username" required autocapitalize="none" value="${esc(u ? u.username : "")}" ${u ? "readonly" : ""} pattern="[a-z0-9._-]{3,30}" title="3–30 lowercase letters, numbers, dot, dash"></label>
-    <label>Role<select name="role">${roleNames().map(r => `<option ${u && u.role === r ? "selected" : (!u && r === "Counsellor" ? "selected" : "")}>${esc(r)}</option>`).join("")}</select></label>
+    <label>Full name<input type="text" name="name" required maxlength="60" value="${esc(c.name || "")}" ${pre ? "readonly" : ""}></label>
+    <label>User name (for signing in)<input type="text" name="username" required autocapitalize="none" value="${esc(c.username || "")}" ${u ? "readonly" : ""} pattern="[a-z0-9._-]{3,30}" title="3–30 lowercase letters, numbers, dot, dash"></label>
+    <label>Role<select name="role" required>${u ? "" : `<option value="">Choose the role…</option>`}${roleNames().map(r => `<option ${c.role === r ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></label>
     <label>Status<select name="active"><option value="1" ${!u || u.active ? "selected" : ""}>Active</option><option value="0" ${u && !u.active ? "selected" : ""}>Disabled (cannot sign in)</option></select></label>
-    <label>WhatsApp number<input type="tel" name="phone" value="${esc(u ? u.phone || "" : "")}" placeholder="for daily lists"></label>
-    <label>Email<input type="email" name="email" value="${esc(u ? u.email || "" : "")}" placeholder="for the 7 AM email"></label>
+    <label>WhatsApp number<input type="tel" name="phone" value="${esc(c.phone || "")}" placeholder="for daily lists"></label>
+    <label>Email<input type="email" name="email" value="${esc(c.email || "")}" placeholder="for the 7 AM email"></label>
     <label class="full">${u ? "New password (leave empty to keep the current one)" : "Temporary password (8+ characters)"}<input type="text" name="password" ${u ? "" : "required"} minlength="8" autocomplete="off"></label>
     <p class="hint full" style="margin:0" id="roleinfo"></p>
   </div></div>
-  <div class="dlg-f"><button type="button" class="btn" data-act="close-dlg">Cancel</button><button class="btn primary" type="submit">Save user</button></div></form>`);
+  <div class="dlg-f">${u && u.name !== meName() ? `<button type="button" class="btn danger" data-act="user-del" data-u="${esc(u.username)}">Delete</button>` : ""}<button type="button" class="btn" data-act="close-dlg">Cancel</button><button class="btn primary" type="submit">Save user</button></div></form>`);
   const f = $("#userform");
-  const info = () => { $("#roleinfo").textContent = roleText(f.role.value); }; f.role.addEventListener("change", info); info();
+  const info = () => { $("#roleinfo").textContent = f.role.value ? roleText(f.role.value) : "The role decides what this person sees and may do. For special access, add your own role under Roles first."; }; f.role.addEventListener("change", info); info();
   f.addEventListener("submit", async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(f).entries());
+    const nm = fd.name.trim(), twin = Array.isArray(usersCache) && usersCache.find(x => x.name === nm && x.username !== username); if (twin) { alert(`There is already a user called ${nm} (${twin.username}). Please write the name differently, for example with a middle name.`); return; }
     const btn = f.querySelector("[type=submit]"); btn.disabled = true;
     try {
       await sendSettings();        // a role that was just added must reach the script first
       await api("saveUser", { user: { username: fd.username.trim().toLowerCase(), name: fd.name.trim(), role: fd.role, active: fd.active === "1", phone: fd.phone.trim(), email: fd.email.trim() }, password: fd.password, isNew: !u });
       closeDialog(); toast(u ? "User updated" : `User added. Share the user name and temporary password with ${fd.name.trim()}.`);
-      usersCache = null; render();
+      if (pre && pre.staffId && recById(pre.staffId)) { saveRec(Object.assign({}, recById(pre.staffId), { login: nm })); save(); }
+      usersCache = null; if (pre) loadUsers(); render();
     } catch(err){ alert(err.message); btn.disabled = false; }
   });
 }
@@ -1446,7 +1477,7 @@ function passwordForm(){
 /* ----- phone "More" sheet ----- */
 function moreSheet(){
   const jc = db.leads.filter(l => l.type !== "Admission" && isOpen(l)).length;
-  const items = [["students", "Students", "students"], ["staff", "Teachers & staff", "teachers"], ["money", "Money", "money"], ["seats", "Seats", "seats"], ["reports", "Reports", "reports"], ["activity", "Activity log", "activity"], ["jobs", `Job enquiries${jc ? ` <span class="badge soft">${jc}</span>` : ""}`, "jobs"], ["settings", can("settings") ? "Settings" : "My account & settings"]]
+  const items = [["day", "Attendance & leave", "day"], ["tt", "Timetable", "ttView"], ["learn", "Subjects & syllabus", "learn"], ["exam", "Exams & activities", "examView"], ["students", "Students", "students"], ["staff", "Teachers & staff", "teachers"], ["money", "Money", "money"], ["seats", "Seats", "seats"], ["reports", "Reports", "reports"], ["activity", "Activity log", "activity"], ["jobs", `Job enquiries${jc ? ` <span class="badge soft">${jc}</span>` : ""}`, "jobs"], ["settings", can("settings") ? "Settings" : "My account & settings"]]
     .filter(i => !i[2] || can(i[2]));
   showDialog(`<div class="dlg-h"><b>More</b><button class="x" data-act="close-dlg">×</button></div>
   <div class="dlg-b"><div class="morelist">
@@ -1580,7 +1611,7 @@ function accountView(){
     <a class="btn" href="manual.html" target="_blank" rel="noopener">Open the user manual &amp; workflow ↗</a>
   </div></div>`;
 }
-const SETTINGS_TABS = [["school", "School"], ["database", "Shared database & sign-in"], ["users", "Users & access roles"], ["form", "Online enquiry form & QR codes"], ["visits", "Visits"], ["lists", "Lists"], ["vouchers", "Receipts & vouchers"], ["whatsapp", "WhatsApp & email messages"], ["reports", "Reports & emails"], ["data", "Data & backup"], ["device", "This device"]];
+const SETTINGS_TABS = [["school", "School"], ["database", "Shared database & sign-in"], ["users", "Users & access roles"], ["form", "Online enquiry form & QR codes"], ["visits", "Visits"], ["lists", "Lists"], ["day", "School day, hours & grades"], ["vouchers", "Receipts & vouchers"], ["whatsapp", "WhatsApp & email messages"], ["reports", "Reports & emails"], ["data", "Data & backup"], ["device", "This device"]];
 function renderSettings(){
   if (!can("settings")) return accountView();
   const s = db.settings;
@@ -1622,6 +1653,7 @@ function renderSettings(){
       <div class="acts" style="margin-top:8px"><button class="btn sm" data-act="qr-copy">Copy link</button><button class="btn sm" data-act="qr-dl">Download QR (PNG)</button><button class="btn sm" data-act="form-test">Open form</button></div></div></div>
     <p class="hint">Use a different source or campaign for each poster or ad. Reports will then show which one brings admissions. For Instagram or Facebook bios, use source "Instagram" or "Facebook".</p>
   </div>`,
+  day: daySettings,
   vouchers: voucherSettings,
   visits: () => `<div class="card"><h2>Visits</h2>
     <div class="form">
@@ -1633,6 +1665,7 @@ function renderSettings(){
   lists: () => `<div class="card"><h2>Lists</h2>
     <div class="form">
       ${ta("sources", "Lead sources")}${ta("classes", "Classes")}${ta("lostReasons", "Lost reasons")}${ta("docsList", "Admission documents checklist")}${ta("expenseCats", "Expense categories")}${ta("incomeCats", "Other income categories")}
+      ${ta("itemList", "Books, uniforms and other items for students", "One per line: Name | how many | classes. The last two can be left out. Examples: Uniform | 2 and Maths book | 1 | G1, G2. If you rename an item, what was already given stays under the old name.", 6)}
       ${ta("jobKeywords", "Job-enquiry keywords", "Enquiries containing these words are flagged as possible job enquiries.")}
       ${ta("campaigns", "Campaigns", "Name each ad, open day, poster or flyer (comma-separated), e.g. Open Day Jan, Insta KG ad Feb. They appear as choices on every enquiry and in Reports → Campaigns.")}
       ${ta("marketingSources", "Marketing role sees these sources", "Users with the Marketing role see only enquiries whose source is in this list (view only).")}
@@ -1785,7 +1818,7 @@ function renderDrawer(){
     <h3>Stage</h3>${stagePanel(l)}`,
     history: () => `
     ${can("edit") ? `<div class="qnote"><label class="flabel" for="qnote">Quick note</label><textarea id="qnote" placeholder="Saved with today's date. The follow-up date stays the same.">${esc(noteDraft[l.id] || "")}</textarea><button class="btn sm" data-act="note-save" data-id="${l.id}">Save note</button></div>` : ""}
-    ${hist.length ? `<ul class="timeline">${hist.map(h => `<li><div class="when">${fmtDate(h.date)}${h.channel ? ` · ${esc(h.channel)}` : ""}${h.outcome ? ` · <b>${esc(h.outcome)}</b>` : ""}${h.stageTo && h.stageTo !== h.stageFrom && h.kind !== "stage" ? ` · → ${esc(h.stageTo)}` : ""}${h.by ? ` · ${esc(h.by)}` : ""}</div>${h.note ? `<div>${esc(h.note)}</div>` : ""}</li>`).join("")}</ul>` : `<div class="empty">Nothing recorded yet</div>`}`,
+    ${hist.length ? `<ul class="timeline">${hist.map(h => `<li><div class="when">${fmtDate(h.date)}${h.channel ? ` · ${esc(h.channel)}` : ""}${h.outcome ? ` · <b>${esc(h.outcome)}</b>` : ""}${h.stageTo && h.stageTo !== h.stageFrom && h.kind !== "stage" ? ` · → ${esc(h.stageTo)}` : ""}${h.by ? ` · ${esc(h.by)}` : ""}${mayHist(h) ? ` <button class="linkbtn" data-act="hist-edit" data-id="${l.id}" data-h="${esc(h.id)}">Edit</button>` : ""}</div>${h.note ? `<div>${esc(h.note)}</div>` : ""}</li>`).join("")}</ul>` : `<div class="empty">Nothing recorded yet</div>`}`,
     admission: () => `
     ${typeof enrolPanel === "function" ? enrolPanel(l) : ""}
     <dl class="kv">
@@ -2032,6 +2065,26 @@ function logForm(id, channel){
   });
 }
 
+// an entry of the history: your own, or anybody's for people who may delete enquiries. Stage changes stay as they are
+const mayHist = h => !!h.id && h.kind !== "stage" && can("edit") && (!h.by || h.by === meName() || can("delete"));
+function histForm(id, hid){
+  const l = db.leads.find(x => x.id === id), h = l && l.history.find(x => x.id === hid); if (!h || !mayHist(h)) return; const call = h.kind === "followup";
+  formDialog(call ? "Edit follow-up" : "Edit note", `${field("Date *", "date", h.date, { type: "date", full: !call })}${call ? pickF("How", "channel", [...new Set([...CHANNELS, h.channel].filter(Boolean))], h.channel) + pickF("Result", "outcome", [...new Set([...OUTCOMES, h.outcome].filter(Boolean))], h.outcome, { full: true }) : ""}<label class="full">Note<textarea name="note" rows="4" style="min-height:0">${esc(h.note)}</textarea></label><p class="hint full" style="margin:0">This changes only the entry. The stage and the next follow-up date of the family stay.</p>`, "Save", v => {
+    const L = db.leads.find(x => x.id === id), o = L && L.history.find(x => x.id === hid); if (!o) return "Someone else deleted this while you had it open."; if (!v.date) return "Please enter the date."; if (v.date > todayISO()) return "The date can't be in the future."; if (!call && !v.note) return "Please enter the note, or press Delete.";
+    const was = [fmtDate(o.date), o.channel, o.outcome, o.note].filter(Boolean).join(", "); L.history = L.history.map(x => x.id === hid ? Object.assign({}, x, { date: v.date, note: v.note }, call ? { channel: v.channel, outcome: v.outcome } : {}) : x);
+    logAct(call ? "Follow-up changed" : "Note changed", L, `${was} → ${[fmtDate(v.date), v.channel, v.outcome, v.note].filter(Boolean).join(", ")}`.slice(0, 900)); touch(L); save(); closeDialog(); render(); toast("Saved");
+  }, `<button type="button" class="btn danger" data-act="hist-del" data-id="${id}" data-h="${esc(hid)}">Delete</button>`);
+}
+function histDel(id, hid){
+  const l = db.leads.find(x => x.id === id), h = l && l.history.find(x => x.id === hid); if (!h || !mayHist(h) || !confirm("Delete this entry from the history? The activity log keeps what it said.")) return; const moved = h.stageTo && h.stageTo !== h.stageFrom;
+  l.history = l.history.flatMap(x => x.id !== hid ? [x] : moved ? [{ id: uid(), at: x.at, date: x.date, kind: "stage", stageFrom: x.stageFrom, stageTo: x.stageTo, by: x.by, note: `Stage: ${x.stageFrom} → ${x.stageTo}` }] : []);
+  logAct(h.kind === "followup" ? "Follow-up deleted" : "Note deleted", l, [fmtDate(h.date), h.channel, h.outcome, h.note].filter(Boolean).join(", ").slice(0, 900)); touch(l); save(); closeDialog(); render(); toast("Deleted");
+}
+function visitCancel(id){
+  const l = db.leads.find(x => x.id === id); if (!l || !l.visitDate || !confirm(`Cancel the visit of ${plainName(l)} on ${fmtDate(l.visitDate)}?`)) return; const d = `${fmtDate(l.visitDate)}${l.visitTime ? " " + l.visitTime : ""}`;
+  l.visitDate = l.visitTime = ""; logAct("Visit cancelled", l, d); l.history.push({ id: uid(), at: new Date().toISOString(), date: todayISO(), kind: "note", by: meName(), note: `Visit on ${d} cancelled` });
+  if (l.stage === "Visit Scheduled") { changeStage(l, "Contacted", { silent: true }); l.nextFollowUp = addDays(todayISO(), 1); } touch(l); save(); closeDialog(); render(); toast("Visit cancelled");
+}
 function defaultTpl(l){
   if (l.type !== "Admission") return "Job reply";
   return { "Visit Scheduled": l.visitDate === addDays(todayISO(), 1) ? "Visit reminder" : "Visit confirmation", "Next Year": "Next year", "Visited": "Thank you after visit",
@@ -2058,7 +2111,7 @@ function bookVisitForm(id, date, time){
   const d0 = date || (l && l.visitDate >= t ? l.visitDate : "") || (() => { let d = addDays(t, 1); for (let i = 0; i < 14 && !db.settings.visitDays.includes(dowOf(d)); i++) d = addDays(d, 1); return d; })();
   const cands = db.leads.filter(x => x.type === "Admission" && isOpen(x)).sort((a, b) => plainName(a).localeCompare(plainName(b)));
   showDialog(`<form method="dialog" id="bookform">
-  <div class="dlg-h"><b>Book school visit${l ? ` · ${displayName(l)}` : ""}</b><button type="button" class="x" data-act="close-dlg">×</button></div>
+  <div class="dlg-h"><b>${l && l.visitDate >= t ? "Change school visit" : "Book school visit"}${l ? ` · ${displayName(l)}` : ""}</b><button type="button" class="x" data-act="close-dlg">×</button></div>
   <div class="dlg-b"><div class="form">
     ${pick ? `<label class="full">Family<input type="search" id="bk-q" placeholder="Search name or phone…"><select name="lead" size="6" required style="margin-top:6px">${cands.map(x => `<option value="${x.id}">${esc(plainName(x))} · ${esc(fmtPhone(x.phone))}${classesOf(x) ? " · " + esc(classesOf(x)) : ""}</option>`).join("")}</select></label>` : ""}
     <label>Date<input type="date" name="date" value="${d0}" min="${t}" required></label>
@@ -2066,7 +2119,7 @@ function bookVisitForm(id, date, time){
     <div class="full" id="bk-warn"></div>
     <label class="full" style="flex-direction:row;align-items:center;gap:8px;font-weight:500"><input type="checkbox" name="wa" checked> Send WhatsApp confirmation after saving</label>
   </div></div>
-  <div class="dlg-f"><button type="button" class="btn" data-act="close-dlg">Cancel</button><button class="btn primary" type="submit">Book visit</button></div></form>`);
+  <div class="dlg-f">${l && l.visitDate >= t ? `<button type="button" class="btn danger" data-act="visit-del" data-id="${l.id}">Cancel this visit</button>` : ""}<button type="button" class="btn" data-act="close-dlg">${l && l.visitDate >= t ? "Close" : "Cancel"}</button><button class="btn primary" type="submit">${l && l.visitDate >= t ? "Save visit" : "Book visit"}</button></div></form>`);
   const f = $("#bookform"), cap = +db.settings.slotCapacity || 1;
   const fillTimes = () => {
     const d = f.date.value, cur = f.time.value || time || (l && l.visitTime) || "";
@@ -2184,6 +2237,8 @@ document.addEventListener("click", async e => {
   if (typeof pasteAction === "function" && pasteAction(act, el)) return;
   if (typeof reportAction === "function" && reportAction(act, el)) return;
   if (roleAction(act, el) || voucherAction(act, el)) return;
+  if (act.startsWith("share-")) { shareAction(act); return; }
+  if (dailyAction(act, el) || learnAction(act, el) || examAction(act, el)) return;
   if (typeof schoolAction === "function" && schoolAction(act, el)) return;
   switch (act) {
     case "nav": ui.view = el.dataset.view;
@@ -2232,6 +2287,9 @@ document.addEventListener("click", async e => {
         const f = $("#logform"); if (f) f.note.value = `WhatsApp (${tplName}): ${msg.slice(0, 120)}${msg.length > 120 ? "…" : ""}`;
       }
       break; }
+    case "hist-edit": histForm(id, el.dataset.h); break;
+    case "hist-del": histDel(id, el.dataset.h); break;
+    case "visit-del": visitCancel(id); break;
     case "book": bookVisitForm(id, el.dataset.date, el.dataset.time); break;
     case "visited":
       lead.history.push({ id: uid(), at: new Date().toISOString(), date: todayISO(), kind: "followup", channel: "Visit", outcome: "Visited campus", note: "Attended school visit", by: meName(), stageFrom: lead.stage, stageTo: "Visited" }); logAct("Visit attended", lead);
@@ -2312,6 +2370,11 @@ document.addEventListener("click", async e => {
       if (typeof XLSX !== "undefined") { const ws = XLSX.utils.json_to_sheet(rows), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Activity"); XLSX.writeFile(wb, `activity-log-${todayISO()}.xlsx`); } else { toast("Excel export needs an internet connection"); break; }
       logAct("Exported", null, `Activity log, ${rows.length} entries`); save(); break; }
     case "user-edit": userForm(el.dataset.u); break;
+    case "user-del": {
+      const u = Array.isArray(usersCache) && usersCache.find(x => x.username === el.dataset.u); if (!u || !can("users")) break; const n = db.leads.filter(l => l.assignedTo === u.name && isOpen(l)).length;
+      if (!confirm(`Delete the login of ${u.name}? They can't sign in any more, and this can't be undone. Everything they entered stays.${n ? `\n\n${n} open enquir${n === 1 ? "y is" : "ies are"} assigned to ${u.name}. Assign ${n === 1 ? "it" : "them"} to somebody else afterwards.` : ""}\n\nTo stop the login only for some time, press Cancel and set the status to Disabled.`)) break;
+      try { await sendAll(); await api("deleteUser", { username: u.username }); usersCache = null; closeDialog(); await pull(true); render(); toast(`The login of ${u.name} was deleted`); } catch (e) { alert(e.message); } break; }
+    case "sta-login": staffLogin(el.dataset.id); break;
     case "rr-add": db.settings.reportRecipients = [...(db.settings.reportRecipients || []), { email: "", freq: "daily", sections: ["all"] }]; settingsChanged(); render(); setTimeout(() => { const ins = document.querySelectorAll('[data-rr="email"]'); ins[ins.length - 1]?.focus(); }, 30); break;
     case "rr-del": { const R = (db.settings.reportRecipients || []).slice(); const gone = R.splice(+el.dataset.i, 1)[0]; if (gone && gone.email && !confirm(`Stop sending reports to ${gone.email}?`)) break; db.settings.reportRecipients = R; settingsChanged(); render(); break; }
     case "rr-test": {
@@ -2456,7 +2519,7 @@ async function loadBin(){
   if (ui.view === "settings") render();
 }
 function binSection(){
-  const kinds = { lead: "Enquiry", student: "Student", staff: "Staff", feeplan: "Fee structure", bill: "Student fees", circular: "Circular", txn: "Payment", account: "Account", asset: "Picture" };
+  const kinds = { lead: "Enquiry", student: "Student", staff: "Staff", feeplan: "Fee structure", bill: "Student fees", circular: "Circular", txn: "Payment", account: "Account", asset: "Picture", leave: "Leave", event: "Calendar", tt: "Timetable", sub: "Substitute", subject: "Subject", syl: "Syllabus", issue: "Items given", assess: "Exam or activity", extra: "Extra class", att: "Attendance", satt: "Staff attendance" };
   return `<div class="card"><h2>Deleted records</h2><p class="hint">Everything that is deleted is kept${syncOn() ? " in the Google Sheet (sheet “Deleted”)" : ", up to the latest 500"}, so you can bring it back. ${syncOn() ? "To remove a family's data for good, also delete its row in that sheet." : ""}</p>
     ${!ui.binOpen ? `<button class="btn" data-act="bin">Show deleted records</button>` : !binCache ? `<div class="empty">Loading…</div>` : binCache.error ? `<div class="warnbox">Could not load: ${esc(binCache.error)}</div>` : !binCache.length ? `<div class="empty">Nothing was deleted.</div>`
       : tbl(["Deleted", "By", "What", "Name", ""], binCache.map(x => [fmtDate(isoOf(new Date(x.at))), esc(x.by || "—"), kinds[x.kind] || esc(x.kind), esc(x.name), `<button class="btn sm" data-act="unbin" data-row="${x.row}" data-id="${esc(x.id)}">Bring back</button>`]))}</div>`;
@@ -2466,6 +2529,8 @@ async function unbin(el){
   const x = db.bin[+el.dataset.row]; if (!x || x.id !== el.dataset.id) return loadBin();
   if (db.leads.some(l => l.id === x.id) || recById(x.id)) { toast("It is already back in the list"); return; }
   if (x.kind === "txn" && x.rec.studentId && !recById(x.rec.studentId)) { alert("This payment belongs to a student who was deleted. Bring the student back first."); return; }
+  if (x.kind === "txn" && [x.rec.accountId, x.rec.toAccountId].some(i => i && !recById(i))) { alert("The account of this payment was deleted. Bring the account back first."); return; }
+  if (x.kind === "bill" && !recById(x.rec.studentId)) { alert("These fees belong to a student who was deleted. Bring the student back first."); return; }
   if (x.kind === "txn" && x.rec.type === "refund" && !x.rec.voided && feeOf(x.rec.studentId).paid < cents(x.rec.amount)) { alert("This refund is more than the student has paid now. Bring the fee payment back first."); return; }
   logAct("Brought back after deleting", x.kind === "lead" ? x.rec : null, x.name);
   db.deletedQ = db.deletedQ.filter(i => i !== x.id); db.recDel = db.recDel.filter(i => i !== x.id);

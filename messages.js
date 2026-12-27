@@ -12,15 +12,16 @@ const P_TPL = {
   voucherWa: "Dear {parent}, here is the {document} {number} from {school}: {amount}, {date}{for_student}. {balance} Thank you.",
   voucherSubject: "{document} {number} from {school}",
   voucherMail: "Dear {parent},\n\nPlease find attached the {document} {number} of {amount}, dated {date}{for_student}.\n{balance}\n\nThank you\n{school}",
+  absentWa: "Dear {parent}, {student} ({class}) is marked absent today, {date}, at {school}. Please let us know the reason. Thank you.",
   circularWa: "Dear {parent},\n\n*{title}*\n{text}\n\n{school}",
   circularSubject: "{title}",
   circularMail: "Dear {parent},\n\n{text}\n\nThank you\n{school}"
 };
-const P_GROUPS = [["fee", "Fee reminder", "{parent} {student} {class} {school} {amount} {due} {fees}"], ["voucher", "Receipt or voucher", "{parent} {school} {document} {number} {amount} {date} {for_student} {balance}"], ["circular", "Circular", "{parent} {student} {class} {school} {title} {text} {date}"]];
+const P_GROUPS = [["fee", "Fee reminder", "{parent} {student} {class} {school} {amount} {due} {fees}"], ["voucher", "Receipt or voucher", "{parent} {school} {document} {number} {amount} {date} {for_student} {balance}"], ["circular", "Circular", "{parent} {student} {class} {school} {title} {text} {date}"], ["absent", "Absent student", "{parent} {student} {class} {school} {date}"]];
 const pTpl = k => (db.settings.ptpl || {})[k] || P_TPL[k];
 const pFill = (tpl, map) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => k in map ? map[k] : m).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/ {2,}/g, " ").trim();
 const msgTemplates = () => `<div class="card"><h2>Messages to parents</h2><p class="hint">Used for fee reminders, receipts and circulars. Empty a box to get the standard text back. You can still change the text each time before sending.</p>
-  ${P_GROUPS.map(([k, l, ph]) => `<h3>${l}</h3><p class="hint">Placeholders: ${ph}</p><div class="tpl">${[["Wa", "WhatsApp"], ["Subject", "Email subject"], ["Mail", "Email"]].map(([x, n]) => `<label class="hint"><b>${n}</b>${x === "Subject" ? `<input type="text" data-ptpl="${k + x}" value="${esc(pTpl(k + x))}">` : `<textarea data-ptpl="${k + x}">${esc(pTpl(k + x))}</textarea>`}</label>`).join("")}</div>`).join("")}</div>`;
+  ${P_GROUPS.map(([k, l, ph]) => `<h3>${l}</h3><p class="hint">Placeholders: ${ph}</p><div class="tpl">${[["Wa", "WhatsApp"], ["Subject", "Email subject"], ["Mail", "Email"]].filter(x => k + x[0] in P_TPL).map(([x, n]) => `<label class="hint"><b>${n}</b>${x === "Subject" ? `<input type="text" data-ptpl="${k + x}" value="${esc(pTpl(k + x))}">` : `<textarea data-ptpl="${k + x}">${esc(pTpl(k + x))}</textarea>`}</label>`).join("")}</div>`).join("")}</div>`;
 
 /* ---------- who gets it ---------- */
 const mailOk = m => /^\S+@\S+\.\S+$/.test(m || "");
