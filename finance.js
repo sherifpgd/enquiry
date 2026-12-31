@@ -41,8 +41,9 @@ const moneyBars = L => { const max = Math.max(1, ...L.map(x => x[1])), tot = L.r
 const tot = (T, f = t => t.amount) => sumC(T, f);
 const byKey = (T, f) => [...groupBy(T, f).entries()].map(([k, a]) => [k, tot(a), a]).sort((x, y) => y[1] - x[1]);
 const kindOf = (T, ...k) => T.filter(t => k.includes(t.type));
-const feeNet = T => tot(kindOf(T, "fee")) - tot(kindOf(T, "refund"));
-const earned = T => feeNet(T) + tot(kindOf(T, "income"));
+const part = (T, f) => T.reduce((n, t) => n + f(t), 0);      // f: feeC (school fees) or otherC (books, uniform and other items)
+const feeNet = T => signed(T, feeC), otherNet = T => signed(T, otherC);
+const earned = T => feeNet(T) + otherNet(T) + tot(kindOf(T, "income"));
 const clsOf = t => (recById(t.studentId) || {}).cls || "";
 // the months of the period; a short period shows the 6 months up to its end, a long one the last 24
 function monthsFor(c){
@@ -59,8 +60,9 @@ const inAcc = (T, acc) => acc ? T.filter(t => t.accountId === acc) : T;
 function repProfit(c){
   const all = inAcc(txns(), mrAcc("profit")), T = all.filter(t => c.inR(t.date)), P = all.filter(t => c.inP(t.date)), E = kindOf(T, "expense"), PE = kindOf(P, "expense");
   const M = monthsFor(c), of = m => all.filter(t => t.date.slice(0, 7) === m), rows = [], two = (l, a, b, bold) => rows.push([bold ? `<b>${l}</b>` : l, amt(a, bold), ...(c.hasPrev ? [amt(b, bold), amt(a - b)] : [])]);
-  two("School fees collected", tot(kindOf(T, "fee")), tot(kindOf(P, "fee")));
-  if (kindOf([...T, ...P], "refund").length) two("Fees refunded", -tot(kindOf(T, "refund")), -tot(kindOf(P, "refund")));
+  two("School fees collected", part(kindOf(T, "fee"), feeC), part(kindOf(P, "fee"), feeC));
+  if (kindOf([...T, ...P], "refund").some(t => !t.other)) two("Fees refunded", -part(kindOf(T, "refund"), feeC), -part(kindOf(P, "refund"), feeC));
+  if ([...T, ...P].some(otherC)) two(OTHER_ITEMS, otherNet(T), otherNet(P));
   const cats = (a, b) => [...new Set([...byKey(a, t => t.category), ...byKey(b, t => t.category)].map(x => x[0]))], sum = (L, k) => tot(L.filter(t => (t.category || "(not recorded)") === k));
   cats(kindOf(T, "income"), kindOf(P, "income")).forEach(k => two(esc(k), sum(kindOf(T, "income"), k), sum(kindOf(P, "income"), k)));
   two("Total income", earned(T), earned(P), true);
@@ -68,33 +70,41 @@ function repProfit(c){
   two("Total expenses", tot(E), tot(PE), true);
   two("Surplus (income minus expenses)", earned(T) - tot(E), earned(P) - tot(PE), true);
   const inn = tot(kindOf(T, "in")), out = tot(kindOf(T, "out")), left = earned(T) - tot(E);
-  return `<div class="grid kpis">${kpiD(c, "Income", big(earned(T)), earned(T), earned(P))}${kpiD(c, "Expenses", big(tot(E)), tot(E), tot(PE), { lowerBetter: true })}${kpiD(c, left < 0 ? "Shortfall" : "Surplus", big(left), null, null, { hint: left > 0 && earned(T) > 0 ? `${pct(left, earned(T))} of the income` : "" })}${kpiD(c, "Fees refunded", big(tot(kindOf(T, "refund"))), null, null)}</div>
+  return `<div class="grid kpis">${kpiD(c, "Income", big(earned(T)), earned(T), earned(P))}${kpiD(c, "Expenses", big(tot(E)), tot(E), tot(PE), { lowerBetter: true })}${kpiD(c, left < 0 ? "Shortfall" : "Surplus", big(left), null, null, { hint: left > 0 && earned(T) > 0 ? `${pct(left, earned(T))} of the income` : "" })}${kpiD(c, "Fees refunded", big(part(kindOf(T, "refund"), feeC)), null, null)}</div>
     ${card("Income and expenses", mtbl(["", "This period", ...(c.hasPrev ? [`The ${esc(c.prevLabel)}`, "Difference"] : [])], rows), inn || out ? `Not included, because it is neither income nor expense: ${[inn && `${showC(inn)} deposited from outside`, out && `${showC(out)} taken out by the owner`].filter(Boolean).join(", ")}.` : "Counted on the day the money was received or paid.")}
     ${card("Income and expenses by month", moneyChart(M, [{ name: "Income", color: "var(--s1)", values: M.map(m => earned(of(m))) }, { name: "Expenses", color: "var(--s2)", values: M.map(m => tot(kindOf(of(m), "expense"))) }], "Income and expenses by month") +
-      mtbl(["Month", "Fees", "Other income", "Expenses", "Surplus"], M.map(m => { const L = of(m), e = tot(kindOf(L, "expense")); return [monthName(m), amt(feeNet(L)), amt(tot(kindOf(L, "income"))), amt(e), amt(earned(L) - e, true)]; })), monthsNote(c, M))}`;
+      mtbl(["Month", "Fees", "Other income", "Expenses", "Surplus"], M.map(m => { const L = of(m), e = tot(kindOf(L, "expense")); return [monthName(m), amt(feeNet(L)), amt(tot(kindOf(L, "income")) + otherNet(L)), amt(e), amt(earned(L) - e, true)]; })), monthsNote(c, M))}`;
 }
 
 /* ---------- 2. fees collected ---------- */
 function repFeesIn(c){
-  const cls = mrOn("feecol", "mr_cls"), all = inAcc(kindOf(txns(), "fee", "refund"), mrAcc("feecol")).filter(t => !cls || clsOf(t) === cls);
-  const T = all.filter(t => c.inR(t.date)).sort(newest), P = all.filter(t => c.inP(t.date)), F = kindOf(T, "fee"), R = kindOf(T, "refund"), M = monthsFor(c), of = m => all.filter(t => t.date.slice(0, 7) === m);
+  const cls = mrOn("feecol", "mr_cls"), every = inAcc(kindOf(txns(), "fee", "refund"), mrAcc("feecol")).filter(t => !cls || clsOf(t) === cls), all = every.filter(feeC);      // all: receipts and refunds with school fees in them
+  const E = every.filter(t => c.inR(t.date)).sort(newest), T = E.filter(feeC), P = all.filter(t => c.inP(t.date)), F = kindOf(T, "fee"), R = kindOf(T, "refund"), M = monthsFor(c), of = m => all.filter(t => t.date.slice(0, 7) === m), fees = L => part(kindOf(L, "fee"), feeC), back = L => part(kindOf(L, "refund"), feeC);
   // what the receipts were for; a receipt without amounts on its lines counts as one
   const what = new Map(), add = (k, n) => what.set(k, (what.get(k) || 0) + n);
-  F.forEach(t => { const I = (t.items || []).filter(i => i.amount); if (I.length) I.forEach(i => add(i.name, cents(i.amount))); else add("Not split on the receipt", cents(t.amount)); });
-  const classes = [...groupBy(T, clsOf).entries()].map(([k, L]) => [esc(k), String(new Set(kindOf(L, "fee").map(t => t.studentId)).size), String(kindOf(L, "fee").length), amt(tot(kindOf(L, "fee"))), amt(tot(kindOf(L, "refund"))), amt(feeNet(L), true)]).sort((a, b) => b[5].c - a[5].c);
-  return `<div class="grid kpis">${kpiD(c, "Collected", big(tot(F)), tot(F), tot(kindOf(P, "fee")))}${kpiD(c, "Refunded", big(tot(R)), tot(R), tot(kindOf(P, "refund")), { lowerBetter: true })}${kpiD(c, "Receipts", F.length, F.length, kindOf(P, "fee").length)}${kpiD(c, "Students who paid", new Set(F.map(t => t.studentId)).size, null, null)}</div>
-    ${card("Collected by month", moneyChart(M, [{ name: "Fees", color: "var(--s1)", values: M.map(m => feeNet(of(m))) }], "Fees collected by month") + mtbl(["Month", "Receipts", "Collected", "Refunded", "Net"], M.map(m => { const L = of(m); return [monthName(m), String(kindOf(L, "fee").length), amt(tot(kindOf(L, "fee"))), amt(tot(kindOf(L, "refund"))), amt(feeNet(L), true)]; })), monthsNote(c, M))}
+  F.forEach(t => { const I = (t.items || []).filter(i => i.amount && !i.other); if (I.length) I.forEach(i => add(i.name, cents(i.amount))); else add("Not split on the receipt", feeC(t)); });
+  const classes = [...groupBy(T, clsOf).entries()].map(([k, L]) => [esc(k), String(new Set(kindOf(L, "fee").map(t => t.studentId)).size), String(kindOf(L, "fee").length), amt(fees(L)), amt(back(L)), amt(feeNet(L), true)]).sort((a, b) => b[5].c - a[5].c);
+  // books, uniform and other items are listed on their own
+  const O = E.filter(otherC), things = new Map(), OP = every.filter(t => c.inP(t.date)); O.forEach(t => (t.type === "refund" ? [{ name: "Given back", amount: -t.amount }] : t.items.filter(i => i.other)).forEach(i => { const x = things.get(i.name) || { n: 0, c: 0 }; x.n++; x.c += cents(i.amount); things.set(i.name, x); }));
+  const old = kindOf(E, "fee").filter(t => oldOthers(t).length), how = [...groupBy(F, t => t.method).entries()].map(([k, L]) => [k, part(L, feeC)]).sort((x, y) => y[1] - x[1]), sign = t => t.type === "refund" ? -1 : 1;
+  return `<div class="grid kpis">${kpiD(c, "Fees collected", big(fees(T)), fees(T), fees(P))}${kpiD(c, "Refunded", big(back(T)), back(T), back(P), { lowerBetter: true })}${kpiD(c, "Receipts", F.length, F.length, kindOf(P, "fee").length)}${kpiD(c, "Students who paid", new Set(F.map(t => t.studentId)).size, null, null)}${O.length ? kpiD(c, OTHER_ITEMS, big(otherNet(E)), otherNet(E), otherNet(OP)) : ""}</div>
+    ${old.length ? `<div class="note" style="margin:14px 0">These receipts have lines that are not in the student's fees but are still counted as school fees. Open one to take the line out of the fees: ${old.slice(0, 12).map(t => `${goTxn(t, t.receiptNo || "Open")} (${esc(oldOthers(t).map(i => i.name).join(", "))})`).join(", ")}${old.length > 12 ? ` and ${old.length - 12} more` : ""}.</div>` : ""}
+    ${card("Collected by month", moneyChart(M, [{ name: "Fees", color: "var(--s1)", values: M.map(m => feeNet(of(m))) }], "Fees collected by month") + mtbl(["Month", "Receipts", "Collected", "Refunded", "Net"], M.map(m => { const L = of(m); return [monthName(m), String(kindOf(L, "fee").length), amt(fees(L)), amt(back(L)), amt(feeNet(L), true)]; })), monthsNote(c, M))}
     ${card("By class", mtbl(["Class", "Students", "Receipts", "Collected", "Refunded", "Net"], classes))}
-    <div class="grid two" style="margin-top:14px">${card("How it was paid", moneyBars(byKey(F, t => t.method)))}
-    ${card("What it was for", mtbl(["Month or fee", "Collected"], [...what].sort((a, b) => b[1] - a[1]).map(([k, n]) => [esc(k), amt(n)]), ["<b>Total</b>", amt(tot(F), true)]), "Taken from the lines on the receipts, before refunds.")}</div>
-    ${card(`All receipts and refunds (${T.length})`, mtbl(["Date", "Number", "Student", "Class", "For", "How", "Account", "Amount"], T.map(t => [fmtDate(t.date), goTxn(t, t.receiptNo || "Open"), esc(whoOf(t)), esc(clsOf(t)), esc(t.type === "refund" ? `Refund: ${t.reason || ""}` : (t.items || []).map(i => i.name).filter(Boolean).join(", ") || t.desc || ""), esc(t.method), esc(accName(t.accountId)), amt(t.type === "refund" ? -cents(t.amount) : cents(t.amount))]), ["<b>Net</b>", "", "", "", "", "", "", amt(feeNet(T), true)]))}`;
+    <div class="grid two" style="margin-top:14px">${card("How it was paid", moneyBars(how))}
+    ${card("What it was for", mtbl(["Month or fee", "Collected"], [...what].sort((a, b) => b[1] - a[1]).map(([k, n]) => [esc(k), amt(n)]), ["<b>Total</b>", amt(fees(T), true)]), "Taken from the lines on the receipts, before refunds.")}</div>
+    ${O.length ? card(OTHER_ITEMS, mtbl(["Item", "Times", "Amount"], [...things].sort((a, b) => b[1].c - a[1].c).map(([k, x]) => [esc(k), String(x.n), amt(x.c)]), ["<b>Total</b>", "", amt(otherNet(E), true)]), "Paid on fee receipts, but not part of the school fees and not in the tables above.") : ""}
+    ${card(`All receipts and refunds (${E.length})`, mtbl(["Date", "Number", "Student", "Class", "For", "How", "Account", ...(O.length ? ["Other items", "Fees"] : ["Amount"])], E.map(t => [fmtDate(t.date), goTxn(t, t.receiptNo || "Open"), esc(whoOf(t)), esc(clsOf(t)), esc(t.type === "refund" ? `Refund: ${t.reason || ""}` : (t.items || []).map(i => i.name).filter(Boolean).join(", ") || t.desc || ""), esc(t.method), esc(accName(t.accountId)), ...(O.length ? [amt(sign(t) * otherC(t))] : []), amt(sign(t) * feeC(t))]), ["<b>Net</b>", "", "", "", "", "", "", ...(O.length ? [amt(otherNet(E), true)] : []), amt(feeNet(E), true)]))}`;
 }
 
 /* ---------- 3. fees due (always as of today) ---------- */
 const AGES = [[30, "1–30 days"], [60, "31–60 days"], [90, "61–90 days"], [Infinity, "More than 90 days"]];
 function repFeesDue(c){
   const cls = mrOn("feedue", "mr_cls"), S = recsOf("student").filter(s => !cls || s.cls === cls).map(s => ({ s, f: feeOf(s.id), L: openLines(s.id) })), W = S.filter(x => x.f.bills.length), owe = W.filter(x => x.f.balance > 0).sort((a, b) => b.f.overdue - a.f.overdue || b.f.balance - a.f.balance || a.s.name.localeCompare(b.s.name));
-  const sum = (L, k) => L.reduce((n, x) => n + x.f[k], 0), bal = L => L.reduce((n, x) => n + Math.max(0, x.f.balance), 0), disc = x => sumC(x.f.bills, b => Math.min(cents(b.discount), sumC(b.lines, l => l.amount)) / 100);
+  const sum = (L, k) => L.reduce((n, x) => n + x.f[k], 0), bal = L => L.reduce((n, x) => n + Math.max(0, x.f.balance), 0), disc = x => x.f.bills.reduce((n, b) => n + discC(b), 0);
+  // one row per student and reason, with the fees or months it is for
+  const discRows = x => { const m = new Map(), put = (why, fee, n) => { const k = why || "(no reason)", r = m.get(k) || { L: [], c: 0 }; r.L.push(fee); r.c += n; m.set(k, r); }; x.f.bills.forEach(b => { b.lines.forEach(l => { if (cents(l.disc)) put(l.why, l.name, cents(l.disc)); }); if (yearDisc(b)) put(b.discountNote, `Whole year ${b.year}`, yearDisc(b)); });
+    return [...m].map(([why, r]) => [goStu(x.s), esc(x.s.cls), esc(why), esc(r.L.join(", ")), amt(r.c)]); };
   // the overdue amount of each student, spread over the late fees from the oldest on, so the ages add up to the same total
   const age = new Map(), months = new Map();
   owe.forEach(x => { let r = x.f.overdue, last = ""; const put = (k, n) => { const a = age.get(k) || { n: 0, who: new Set() }; a.n += n; a.who.add(x.s.id); age.set(k, a); };
@@ -107,7 +117,7 @@ function repFeesDue(c){
     ${card("By class", mtbl(["Class", "Students", "Fees", "Paid", "Owed", "Overdue"], [...groupBy(W, x => x.s.cls).entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([k, L]) => [esc(k), String(L.length), amt(sum(L, "net")), amt(sum(L, "paid")), amt(bal(L)), amt(sum(L, "overdue"), true)])))}
     ${card("By month the fee is due", mtbl(["Due in", "Fees", "Paid or discounted", "Open", "Students who owe"], [...months].sort((a, b) => a[0].localeCompare(b[0])).map(([k, m]) => [k ? monthName(k) : "No due date", amt(m.amt), amt(m.amt - m.left), amt(m.left, true), String(m.n.size)])))}
     ${card(`Who owes fees (${owe.length})`, mtbl(["Student", "Class", "Parent", ...(can("stuContact") ? ["Phone"] : []), "Fees", "Paid", "Owed", "Overdue", "Oldest due"], owe.map(x => [goStu(x.s), esc(x.s.cls), esc(x.s.parent), ...(can("stuContact") ? [esc(x.s.phone ? fmtPhone(x.s.phone) : "")] : []), amt(x.f.net), amt(x.f.paid), amt(x.f.balance), amt(x.f.overdue, true), oldest(x) ? fmtDate(oldest(x)) : ""])))}
-    ${D.length ? card(`Discounts (${D.length})`, mtbl(["Student", "Class", "Reason", "Discount"], D.map(x => [goStu(x.s), esc(x.s.cls), esc(x.f.bills.map(b => b.discountNote).filter(Boolean).join(", ")), amt(disc(x))]), ["<b>Total</b>", "", "", amt(D.reduce((n, x) => n + disc(x), 0), true)])) : ""}`;
+    ${D.length ? card(`Discounts (${D.length})`, mtbl(["Student", "Class", "Reason", "For", "Discount"], D.flatMap(discRows), ["<b>Total</b>", "", "", "", amt(D.reduce((n, x) => n + disc(x), 0), true)])) : ""}`;
 }
 
 /* ---------- 4. expenses ---------- */

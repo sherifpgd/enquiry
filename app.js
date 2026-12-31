@@ -2531,7 +2531,7 @@ async function unbin(el){
   if (x.kind === "txn" && x.rec.studentId && !recById(x.rec.studentId)) { alert("This payment belongs to a student who was deleted. Bring the student back first."); return; }
   if (x.kind === "txn" && [x.rec.accountId, x.rec.toAccountId].some(i => i && !recById(i))) { alert("The account of this payment was deleted. Bring the account back first."); return; }
   if (x.kind === "bill" && !recById(x.rec.studentId)) { alert("These fees belong to a student who was deleted. Bring the student back first."); return; }
-  if (x.kind === "txn" && x.rec.type === "refund" && !x.rec.voided && feeOf(x.rec.studentId).paid < cents(x.rec.amount)) { alert("This refund is more than the student has paid now. Bring the fee payment back first."); return; }
+  if (x.kind === "txn" && x.rec.type === "refund" && !x.rec.voided && feeOf(x.rec.studentId)[x.rec.other ? "other" : "paid"] < cents(x.rec.amount)) { alert("This refund is more than the student has paid now. Bring the fee payment back first."); return; }
   logAct("Brought back after deleting", x.kind === "lead" ? x.rec : null, x.name);
   db.deletedQ = db.deletedQ.filter(i => i !== x.id); db.recDel = db.recDel.filter(i => i !== x.id);
   if (x.kind === "lead") { db.leads.push(migrateLead(x.rec)); touch(x.rec); } else saveRec(x.rec, true);

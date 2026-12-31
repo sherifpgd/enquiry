@@ -37,7 +37,7 @@ function voucherData(t){
   const s = (t.studentId && recById(t.studentId)) || {}, kind = V_KIND(t), of = t.refundOf && recById(t.refundOf), stu = kind === "fee" || kind === "refund";
   const from = t.type === "in" ? "Owner / outside the school" : t.accountName || accName(t.accountId), to = t.type === "in" ? t.accountName || accName(t.accountId) : t.type === "out" ? "Owner / outside the school" : t.toName || accName(t.toAccountId);
   return { kind, no: t.receiptNo || "", date: t.date, amount: cents(t.amount), voided: t.voided ? t.voidReason || " " : "", by: t.by, payer: t.payer, sign: safeImg(t.sign),
-    who: t.who, student: stu ? t.who : "", cls: stu ? [s.cls, s.section].filter(Boolean).join(" ") : "", admissionNo: stu ? s.admissionNo : "", parent: stu ? s.parent : "", category: t.category, month: t.forMonth ? monthName(t.forMonth) : "",
+    who: t.who, student: stu ? t.who : "", cls: stu ? [s.cls, s.section].filter(Boolean).join(" ") : "", admissionNo: stu ? s.admissionNo : "", parent: stu ? s.parent : "", category: t.category, other: !!t.other, month: t.forMonth ? monthName(t.forMonth) : "",
     from: kind === "transfer" ? from : "", to: kind === "transfer" ? to : "", method: t.method, ref: t.ref, account: kind === "transfer" ? "" : t.accountName || accName(t.accountId), refundOf: of ? `${of.receiptNo || ""} of ${fmtDate(of.date)}` : "", reason: t.reason,
     desc: t.desc, items: (t.items || []).filter(i => i.name || i.amount), balance: stu && recById(t.studentId) && !t.voided ? feeOf(t.studentId).balance : null };
 }
@@ -48,7 +48,7 @@ function docHead(o){
 function voucherPage(d, o, copyLabel){
   const on = k => o.show[k] !== false, row = (a, b) => b ? `<tr><th>${a}</th><td>${b}</td></tr>` : "", roll = o.paper === "roll", out = d.kind === "expense" || d.kind === "refund";
   const sign = on("authSign") && vImg("sign"), stamp = on("stamp") && vImg("stamp");
-  const withAmounts = d.items.some(i => i.amount), what = { fee: "School fees", refund: "School fees returned", expense: d.category, income: d.category, transfer: "Money moved between accounts" }[d.kind];
+  const withAmounts = d.items.some(i => i.amount), what = { fee: "School fees", refund: d.other ? "Books, uniform or other items returned" : "School fees returned", expense: d.category, income: d.category, transfer: "Money moved between accounts" }[d.kind];
   const lines = d.items.length ? d.items : [{ name: what || "Payment", amount: d.amount / 100 }];
   return `<div class="page ${o.layout} ${roll ? "roll" : ""}">
     ${docHead(o)}
@@ -60,7 +60,7 @@ function voucherPage(d, o, copyLabel){
     <table class="items"><thead><tr><th>Description</th><th>Amount</th></tr></thead><tbody>${lines.map(i => `<tr><td>${esc(i.name)}</td><td>${i.amount ? showC(cents(i.amount)) : ""}</td></tr>`).join("")}</tbody>
       <tfoot><tr><td>Total${withAmounts || d.items.length !== 1 ? "" : ""}</td><td>${showC(d.amount)}</td></tr></tfoot></table>
     ${on("words") ? `<p class="words">${esc(inWords(d.amount))}</p>` : ""}${d.desc ? `<p class="desc">${esc(d.desc).replace(/\n/g, "<br>")}</p>` : ""}
-    ${on("balance") && d.balance != null ? `<p class="bal">${d.balance < 0 ? "Paid in advance" : "Balance still to pay"} on ${fmtDate(todayISO())}: <b>${showC(Math.abs(d.balance))}</b></p>` : ""}
+    ${on("balance") && d.balance != null ? `<p class="bal">${d.balance < 0 ? "School fees paid in advance" : "School fees still to pay"} on ${fmtDate(todayISO())}: <b>${showC(Math.abs(d.balance))}</b></p>` : ""}
     <div class="signs">${on("paySign") && d.kind !== "transfer" ? `<div><div class="sg">${d.sign ? `<img src="${d.sign}" alt="">` : ""}</div><span>${out ? "Received by" : "Paid by"}${d.kind === "expense" ? ` ${esc(d.who)}` : ""}</span></div>` : ""}
       <div><div class="sg">${sign ? `<img src="${sign}" alt="">` : ""}${stamp ? `<img class="stamp" src="${stamp}" alt="">` : ""}</div><span>${esc(o.authLabel || V_DEF.authLabel)}</span></div></div>
     ${on("by") && d.by ? `<p class="by">Recorded by ${esc(d.by)}</p>` : ""}${o.footer ? `<p class="foot">${esc(o.footer).replace(/\n/g, "<br>")}</p>` : ""}</div>`;
