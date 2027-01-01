@@ -74,7 +74,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
   <a href="#glance">At a glance</a><a href="#workflow">The admission workflow</a><a href="#start">Getting started</a><a href="#daily">Daily routine (counsellors)</a>
   <a href="#capture">Capturing a new enquiry</a><a href="#followup">Following up</a><a href="#visits">School visits</a><a href="#admission">From visit to admission</a>
   <a href="#closing">Closing a lead</a><a href="#reception">Reception's tasks</a><a href="#partners">Partners and Marketing (view only)</a><a href="#managers">Manager and Admin tasks</a>
-  <a href="#school">Students, teachers and money</a><a href="#day">Attendance, leave and timetable</a><a href="#learn">Subjects, syllabus, books and uniforms</a><a href="#exams">Exams, activities and report cards</a><a href="#reports">Reports</a><a href="#emails">Report emails</a><a href="#stages">Stages reference</a><a href="#faq">Problems and questions</a>
+  <a href="#school">Students, teachers and money</a><a href="#approve">Entries the Admin approves</a><a href="#stock">Stock and supplier orders</a><a href="#day">Attendance, leave and timetable</a><a href="#learn">Subjects, syllabus, books and uniforms</a><a href="#exams">Exams, activities and report cards</a><a href="#reports">Reports</a><a href="#emails">Report emails</a><a href="#stages">Stages reference</a><a href="#faq">Problems and questions</a>
 </nav>
 <main>
 <h1>Admission Enquiry Tracker</h1>
@@ -321,6 +321,8 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <ul>
 <li><b>New student from an enquiry:</b> open the enquiry, press <span class="ui">Add … as a student</span>. The details are copied for you.</li>
 <li><b>Parents:</b> each student can have a father, a mother and more people (guardian), each with name, phone, WhatsApp number and email. Reminders go to the one marked <b>Main contact</b>.</li>
+<li><b>One month's fee for everybody:</b> <span class="ui">Money → Fees owed → Set monthly fees</span>. Choose the month. All students at school are ticked, each with the amount and discount of the last month; change an amount or untick a name where needed, then <span class="ui">Save the fees</span>. Or write one amount for all, or choose one class.</li>
+<li><b>Month without a fee:</b> if students have no fee set for the current month (from the 25th also for the next month), a yellow note shows on the Dashboard and the Money page. Press <span class="ui">Set the fees</span>, or <span class="ui">No fee this month</span> for holidays; the ticked students are then no longer reported.</li>
 <li><b>Fees of one student:</b> after adding a student, or with <span class="ui">Change</span> on the student, tick the fees from the fee structure and change a price if needed. Months before the student joined are not ticked.</li>
 <li><b>Fee paid:</b> <span class="ui">Collect fee</span>. Choose the student, amount and account. Under <b>Details</b> you can write what the money is for, line by line, and add a description; both are printed. The private note is not. The parent can sign on the screen. The <b>voucher number</b> is given automatically. To use the number from a paper receipt book, type it in that box; if it was already used, the tracker tells you.</li>
 <li><b>Receipt or voucher:</b> open the payment and press <span class="ui">Print, PDF or send</span>. Choose the layout, paper and one or two copies, then print, download the PDF, or send it by email or WhatsApp. On a computer the PDF is downloaded and you attach it in the chat yourself.</li>
@@ -346,6 +348,27 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <p>Each needs a reason. To cancel or delete you also type the voucher number. A receipt with a refund can only be deleted after its refund.</p>
 <p> The <b>Fee paid</b> box on an enquiry is only a note; record the money with <span class="ui">Collect fee</span>.</p>
 
+<h2 id="approve">Entries the Admin approves</h2>
+<p>What anyone but the Admin enters about payments, fees, accounts, stock and supplier orders waits until the Admin approves it. Until then it does not count in balances, fees owed, stock or reports, and a receipt has no number yet. The Admin's own entries are posted at once.</p>
+<ul>
+<li><b>Admin:</b> the number next to <span class="ui">Approvals</span> shows how many wait. Open an entry to see what changes, then press <span class="ui">Approve</span> or <span class="ui">Refuse</span> with a reason. Several at once: tick them and press <span class="ui">Approve the ticked ones</span>.</li>
+<li><b>Everyone else:</b> <span class="ui">Approvals</span> lists what you sent. While it waits you can <span class="ui">Change</span> it or <span class="ui">Take back</span>. If it was not approved you see the reason; press <span class="ui">Correct and send again</span>.</li>
+<li><b>Changed meanwhile:</b> if an entry was changed while the Admin was looking at it, it is not posted and the Admin is asked to look again.</li>
+<li><b>Posted at once, without approval:</b> enquiries, students, staff, attendance, leave, timetable, syllabus, marks, circulars, and the ticks for books and uniforms given to a student.</li>
+<li>Only the role <b>Admin</b> can approve and post directly, not <b>Office admin</b>.</li>
+</ul>
+<h2 id="stock">Stock and supplier orders</h2>
+<ul>
+<li><b>First count:</b> <span class="ui">Stock &amp; orders → + New item</span>. Write the item, one line for each size, how many pieces there were in total and how many of them are already given out. The tracker shows what is left.</li>
+<li><b>Giving out:</b> <span class="ui">Give out</span> and the number of pieces; the stock goes down by it. In the same window choose <b>Damaged or lost</b>, or <b>Counted</b> to enter what you really counted. <span class="ui">Add stock</span> is for pieces that came without an order.</li>
+<li><b>Ticks on the students:</b> marking an item as given to a student does not change the stock. A note on the stock page shows if more were marked as given than were taken from the stock.</li>
+<li><b>Low stock:</b> write in the item when to warn you. Low items are shown in red, and the filter <b>Low or none left</b> lists them. The number next to <span class="ui">Stock &amp; orders</span> counts orders that are late.</li>
+<li><b>Order from a supplier:</b> <span class="ui">Supplier orders → + New order</span>. An item you don't have yet must first be added to the stock with 0 pieces.</li>
+<li><b>Something arrived:</b> <span class="ui">Receive</span>, and lower the number if only a part came. The pieces are added to the stock and the order shows <b>Partly received</b> or <b>Received</b>. A delivery can be changed or deleted in the order.</li>
+<li><b>Cancelled:</b> <span class="ui">Cancel order</span>, or <span class="ui">Cancel the rest</span> if a part has arrived. It can be undone.</li>
+<li><b>Pay the supplier:</b> <span class="ui">Pay supplier</span> in the order opens an expense with the open amount.</li>
+<li><b>Report:</b> <span class="ui">Reports → Learning &amp; items → Stock &amp; supplier orders</span>, with filters, Excel, PDF and sharing.</li>
+</ul>
 <h2 id="day">Attendance, leave and timetable</h2>
 <h3>Set up once</h3>
 <ol>
@@ -420,6 +443,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <tr><td>Subjects &amp; teachers</td><td>Who teaches what; subjects without a teacher; planned lessons against the timetable</td></tr>
 <tr><td>Syllabus progress</td><td>How far each class is, what is behind and what is due next</td></tr>
 <tr><td>Exams &amp; grades</td><td>Averages by class, subject and student, grades, who is below the pass mark, and which marks are missing</td></tr>
+<tr><td>Stock &amp; supplier orders</td><td>What is in stock, given out and damaged, and every order with what has arrived, what is late and what was paid</td></tr>
 <tr><td>Books &amp; uniforms</td><td>What each student got, what is still missing, and when it was given</td></tr>
 </table></div>
 <p><b>Money reports</b> are for the Admin and the Accountant. For other roles, the Admin ticks each report in <span class="ui">Settings → Users &amp; access roles</span>, under Money. They have their own filters (class, account). In Excel the amounts are real numbers.</p>

@@ -229,7 +229,7 @@ function logSettings(){
 
 /* ---------- users, roles, activity ---------- */
 const role = () => (syncOn() && local.session && local.session.user.role) || "Admin";
-const can = p => !syncOn() || hasPerm(role(), p);
+const can = p => p === "okay" ? seesOkay() : !syncOn() || hasPerm(role(), p);
 const meName = () => (syncOn() && local.session ? local.session.user.name : local.me) || "";
 // whose work to focus on: counsellors always see their own; others can pick a person ("Showing")
 const focusName = () => syncOn() && ownWork(role()) ? meName() : (local.me || "");
@@ -529,7 +529,7 @@ async function pull(quiet){
     local.lastSync = new Date().toISOString(); saveLocal();
     setSync("ok");
     if (added && !quiet && pull.done) { toast(`${added} new enquir${added === 1 ? "y" : "ies"} received`); notify(`${added} new admission enquir${added === 1 ? "y" : "ies"}`, "Open the tracker to follow up."); }
-    pull.done = true;
+    pull.done = true; okayNews();
     safeRender();
   } catch(e){ if (e.code !== "AUTH") { setSync("error", e.message); } return; }
   finally { syncState.busy = false; }
@@ -950,6 +950,7 @@ function renderBadges(){
   const who = $("#who");
   if (who) who.innerHTML = syncOn() ? `<b>${esc(meName())}</b> · ${esc(role())}<br><a href="#" data-act="logout">Sign out</a>` : "";
   const meWrap = $("#me-wrap"); if (meWrap) meWrap.style.display = syncOn() && (ownWork(role()) || !can("anyLeads")) ? "none" : "";
+  setB("#b-ok", okayCount()); setB("#b-mon", monthGaps().reduce((n, g) => n + g.L.length, 0)); setB("#b-stk", can("stockView") ? lateOrders().length : 0);
   setB("#b-all", db.leads.length);
   setB("#b-vis", db.leads.filter(l => l.stage === "Visit Scheduled" && l.visitDate >= t).length);
   setB("#b-job", db.leads.filter(l => l.type !== "Admission" && isOpen(l)).length);
@@ -958,18 +959,18 @@ function renderBadges(){
   if (me) me.innerHTML = `<option value="">${syncOn() ? "Everyone" : "Everyone"}</option>` + staffNames().map(n => `<option ${n === local.me ? "selected" : ""}>${esc(n)}</option>`).join("");
   renderSyncBadge();
 }
-const VIEW_PERM = { reports: "reports", activity: "activity", followups: "followups", calendar: "visits", seats: "seats", jobs: "jobs", students: "students", staff: "teachers", money: "money", day: "day", tt: "ttView", learn: "learn", exam: "examView" };
+const VIEW_PERM = { reports: "reports", activity: "activity", followups: "followups", calendar: "visits", seats: "seats", jobs: "jobs", students: "students", staff: "teachers", money: "money", day: "day", tt: "ttView", learn: "learn", exam: "examView", stock: "stockView", okay: "okay" };
 const noLeads = () => !can("anyLeads");   // e.g. accountants work without the enquiry pages
 function render(){
   if (VIEW_PERM[ui.view] && !can(VIEW_PERM[ui.view])) ui.view = "dashboard";
-  if (noLeads() && ["dashboard", "leads"].includes(ui.view)) ui.view = can("stuOwn") && can("day") ? "day" : can("money") ? "money" : can("students") ? "students" : can("teachers") ? "staff" : can("day") ? "day" : can("ttView") ? "tt" : can("activity") ? "activity" : "settings";
+  if (noLeads() && ["dashboard", "leads"].includes(ui.view)) ui.view = can("stuOwn") && can("day") ? "day" : can("money") ? "money" : can("students") ? "students" : can("stockView") ? "stock" : can("teachers") ? "staff" : can("day") ? "day" : can("ttView") ? "tt" : can("activity") ? "activity" : "settings";
   document.body.classList.toggle("noleads", noLeads());
   document.querySelectorAll(".nav button[data-view], .tabbar button[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === ui.view));
-  const tm = $("#tab-more"); if (tm) tm.classList.toggle("active", ["seats","reports","jobs","settings","activity","students","staff","money",...(noLeads() ? [] : ["day","tt"]),"learn","exam"].includes(ui.view));
+  const tm = $("#tab-more"); if (tm) tm.classList.toggle("active", ["seats","reports","jobs","settings","activity","students","staff","money",...(noLeads() ? [] : ["day","tt"]),"learn","exam","stock","okay"].includes(ui.view));
   if (sel.size) { const have = new Set(db.leads.map(l => l.id)); sel = new Set([...sel].filter(id => have.has(id))); }
   renderBadges();
   const v = { dashboard: renderDashboard, followups: renderFollowups, leads: renderLeads, calendar: renderCalendar, seats: renderSeats,
-    reports: renderReports, jobs: renderJobs, settings: renderSettings, activity: renderActivity, students: renderStudents, staff: renderStaff, money: renderMoney, day: renderDay, tt: renderTT, learn: renderLearn, exam: renderExams }[ui.view] || renderDashboard;
+    reports: renderReports, jobs: renderJobs, settings: renderSettings, activity: renderActivity, students: renderStudents, staff: renderStaff, money: renderMoney, day: renderDay, tt: renderTT, learn: renderLearn, exam: renderExams, stock: renderStock, okay: renderOkay }[ui.view] || renderDashboard;
   $("#main").innerHTML = v();
   if (ui.view === "settings") { drawQR(); drawVoucherSample(); }
   if (drawerId) renderDrawer();
@@ -1007,7 +1008,7 @@ function renderDashboard(){
   const rangeSel = `<select style="width:auto" data-ui="range" aria-label="Period">${[["all","All time"],["month","This month"],["7","Last 7 days"],["30","Last 30 days"]].map(([v, l]) => `<option value="${v}" ${ui.range === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const M = myLists(focusName());
   const old = !syncOn() && db.leads.length > 20 && (!local.lastBackup || local.lastBackup < addDays(t, -7));
-  return topbar("Dashboard", rangeSel) + (old ? `<div class="warnbox" style="margin-bottom:14px"><b>Only this browser has your data.</b> ${local.lastBackup ? `The last backup is from ${fmtDate(local.lastBackup)}.` : "There is no backup yet."} <button class="btn sm" data-act="backup">Download backup</button></div>` : "") + `
+  return topbar("Dashboard", rangeSel) + (old ? `<div class="warnbox" style="margin-bottom:14px"><b>Only this browser has your data.</b> ${local.lastBackup ? `The last backup is from ${fmtDate(local.lastBackup)}.` : "There is no backup yet."} <button class="btn sm" data-act="backup">Download backup</button></div>` : "") + okayNote() + monthNote() + `
   <div class="card myday">
     <div><h2>${focusName() ? `${esc(focusName())}'s day` : "Today"} · ${fmtDate(t)}</h2>
       <div class="mdstats">
@@ -1477,7 +1478,7 @@ function passwordForm(){
 /* ----- phone "More" sheet ----- */
 function moreSheet(){
   const jc = db.leads.filter(l => l.type !== "Admission" && isOpen(l)).length;
-  const items = [["day", "Attendance & leave", "day"], ["tt", "Timetable", "ttView"], ["learn", "Subjects & syllabus", "learn"], ["exam", "Exams & activities", "examView"], ["students", "Students", "students"], ["staff", "Teachers & staff", "teachers"], ["money", "Money", "money"], ["seats", "Seats", "seats"], ["reports", "Reports", "reports"], ["activity", "Activity log", "activity"], ["jobs", `Job enquiries${jc ? ` <span class="badge soft">${jc}</span>` : ""}`, "jobs"], ["settings", can("settings") ? "Settings" : "My account & settings"]]
+  const items = [["day", "Attendance & leave", "day"], ["tt", "Timetable", "ttView"], ["learn", "Subjects & syllabus", "learn"], ["exam", "Exams & activities", "examView"], ["students", "Students", "students"], ["staff", "Teachers & staff", "teachers"], ["money", "Money", "money"], ["stock", "Stock & orders", "stockView"], ["okay", `Approvals${okayCount() ? ` <span class="badge">${okayCount()}</span>` : ""}`, "okay"], ["seats", "Seats", "seats"], ["reports", "Reports", "reports"], ["activity", "Activity log", "activity"], ["jobs", `Job enquiries${jc ? ` <span class="badge soft">${jc}</span>` : ""}`, "jobs"], ["settings", can("settings") ? "Settings" : "My account & settings"]]
     .filter(i => !i[2] || can(i[2]));
   showDialog(`<div class="dlg-h"><b>More</b><button class="x" data-act="close-dlg">×</button></div>
   <div class="dlg-b"><div class="morelist">
@@ -2238,7 +2239,7 @@ document.addEventListener("click", async e => {
   if (typeof reportAction === "function" && reportAction(act, el)) return;
   if (roleAction(act, el) || voucherAction(act, el)) return;
   if (act.startsWith("share-")) { shareAction(act); return; }
-  if (dailyAction(act, el) || learnAction(act, el) || examAction(act, el)) return;
+  if (dailyAction(act, el) || learnAction(act, el) || examAction(act, el) || okayAction(act, el) || stockAction(act, el)) return;
   if (typeof schoolAction === "function" && schoolAction(act, el)) return;
   switch (act) {
     case "nav": ui.view = el.dataset.view;
@@ -2519,7 +2520,7 @@ async function loadBin(){
   if (ui.view === "settings") render();
 }
 function binSection(){
-  const kinds = { lead: "Enquiry", student: "Student", staff: "Staff", feeplan: "Fee structure", bill: "Student fees", circular: "Circular", txn: "Payment", account: "Account", asset: "Picture", leave: "Leave", event: "Calendar", tt: "Timetable", sub: "Substitute", subject: "Subject", syl: "Syllabus", issue: "Items given", assess: "Exam or activity", extra: "Extra class", att: "Attendance", satt: "Staff attendance" };
+  const kinds = { lead: "Enquiry", student: "Student", staff: "Staff", feeplan: "Fee structure", bill: "Student fees", circular: "Circular", txn: "Payment", account: "Account", asset: "Picture", leave: "Leave", event: "Calendar", tt: "Timetable", sub: "Substitute", subject: "Subject", syl: "Syllabus", issue: "Items given", assess: "Exam or activity", extra: "Extra class", att: "Attendance", satt: "Staff attendance", stock: "Stock item", smove: "Stock entry", order: "Supplier order", pend: "Entry for approval" };
   return `<div class="card"><h2>Deleted records</h2><p class="hint">Everything that is deleted is kept${syncOn() ? " in the Google Sheet (sheet “Deleted”)" : ", up to the latest 500"}, so you can bring it back. ${syncOn() ? "To remove a family's data for good, also delete its row in that sheet." : ""}</p>
     ${!ui.binOpen ? `<button class="btn" data-act="bin">Show deleted records</button>` : !binCache ? `<div class="empty">Loading…</div>` : binCache.error ? `<div class="warnbox">Could not load: ${esc(binCache.error)}</div>` : !binCache.length ? `<div class="empty">Nothing was deleted.</div>`
       : tbl(["Deleted", "By", "What", "Name", ""], binCache.map(x => [fmtDate(isoOf(new Date(x.at))), esc(x.by || "—"), kinds[x.kind] || esc(x.kind), esc(x.name), `<button class="btn sm" data-act="unbin" data-row="${x.row}" data-id="${esc(x.id)}">Bring back</button>`]))}</div>`;
@@ -2530,6 +2531,7 @@ async function unbin(el){
   if (db.leads.some(l => l.id === x.id) || recById(x.id)) { toast("It is already back in the list"); return; }
   if (x.kind === "txn" && x.rec.studentId && !recById(x.rec.studentId)) { alert("This payment belongs to a student who was deleted. Bring the student back first."); return; }
   if (x.kind === "txn" && [x.rec.accountId, x.rec.toAccountId].some(i => i && !recById(i))) { alert("The account of this payment was deleted. Bring the account back first."); return; }
+  if (x.kind === "smove" && !recById(x.rec.itemId)) { alert("The stock item was deleted. Bring the item back first."); return; }
   if (x.kind === "bill" && !recById(x.rec.studentId)) { alert("These fees belong to a student who was deleted. Bring the student back first."); return; }
   if (x.kind === "txn" && x.rec.type === "refund" && !x.rec.voided && feeOf(x.rec.studentId)[x.rec.other ? "other" : "paid"] < cents(x.rec.amount)) { alert("This refund is more than the student has paid now. Bring the fee payment back first."); return; }
   logAct("Brought back after deleting", x.kind === "lead" ? x.rec : null, x.name);
@@ -2568,6 +2570,6 @@ if (typeof handleShare === "function") handleShare();   // a message shared from
 mq.addEventListener("change", () => render());
 setInterval(() => { if (syncOn() && !document.hidden) pull(); }, 45000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && syncOn()) pull(); });
-setTimeout(() => notifyDue(false), 3000);
-setInterval(() => notifyDue(false), 3600000);
+setTimeout(() => { notifyDue(false); notifySchool(); }, 3000);
+setInterval(() => { notifyDue(false); notifySchool(); }, 3600000);
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});

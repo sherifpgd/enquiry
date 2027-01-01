@@ -415,7 +415,7 @@ body.noleads :is(.nav,.tabbar) :is([data-view="dashboard"],[data-view="leads"]),
 .billrow{display:flex;justify-content:space-between;gap:12px;padding:6px 0;font-size:14px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
 .billrow>span:last-child{white-space:nowrap;text-align:right}
 .billrow.void{text-decoration:line-through;color:var(--muted)}
-.kid.line{grid-template-columns:2fr 1fr 1.2fr auto}
+.kid.line{grid-template-columns:2fr 1fr 1.2fr auto}.kid.skrow,.kid.sorow{grid-template-columns:2fr 1fr 1fr auto}.mon .mf-a{width:110px;text-align:right}
 .kid.line.pick{grid-template-columns:auto 2fr 1fr 1.2fr auto auto}.ln-disc{grid-column:2/-1;display:grid;grid-template-columns:1fr 2fr minmax(76px,auto);gap:6px;align-items:center;padding-bottom:6px}.ln-disc[hidden]{display:none}.ln-net{font-size:13.5px;text-align:right;white-space:nowrap}.kid.line.pick .ln-on{width:20px;height:20px}.kid.line.off input:not(.ln-on){opacity:.5}
 .mv{font-size:clamp(17px,1.75vw,24px);white-space:nowrap}.rc .bars+.scrollx{margin-top:14px}
 table.rep .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}table.rep .sumrow td{border-top:2px solid var(--line)}
@@ -573,7 +573,7 @@ body.locked .login{background:url(scene.svg) right bottom/min(640px,100%) auto n
   dialog{width:100vw;max-width:100vw;margin:auto 0 0;border-radius:18px 18px 0 0;border-bottom:0;max-height:94dvh}
   .dlg-b{max-height:calc(94dvh - 130px);padding:14px}
   .dlg-h{padding:12px 14px}
-  .dlg-f{padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+  .dlg-f{padding:10px 14px calc(10px + env(safe-area-inset-bottom));position:sticky;bottom:0;z-index:2}
   .dlg-f .btn{flex:1;justify-content:center}
   .form{grid-template-columns:1fr}
   .kid.line,.kid.line.pick{grid-template-columns:auto 1fr 1.3fr auto;padding-bottom:10px;border-bottom:1px solid var(--line)}.kid.line .ln-n{grid-column:1/4}.kid.line.pick .ln-n{grid-column:2/4}.kid.line .x{grid-row:1;grid-column:4}.kid.line .ln-a{grid-column:1/3}.kid.line.pick .ln-a{grid-column:2}.kid.line .ln-d{grid-column:3}.ln-dc{grid-column:2/4;justify-self:start}.ln-disc{grid-column:1/-1}
@@ -637,7 +637,8 @@ button.les{cursor:pointer}button.les:hover{border-color:var(--accent)}
 button.itb{cursor:pointer}.itb.given{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent);border-color:transparent}.itb.part{background:color-mix(in srgb,var(--sun) 32%,transparent);border-color:transparent}.itb.none{color:var(--muted);border-style:dashed}button.itb.no{color:var(--accent);font-weight:600}
 .brkrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;margin-top:8px}.brkrow label{display:flex;gap:6px;align-items:center;font-weight:400;white-space:nowrap}.brkrow input[type=number]{width:74px}
 .exrow{align-items:center}.exrow .exm{width:84px}.exrow select{width:auto}.exrow .exg{min-width:78px}.exrow .exn{width:150px}
-@media (max-width:600px){.brkrow{grid-template-columns:1fr 1fr}.brkrow>input{grid-column:1/-1}.exrow .exn{flex:1 1 100%;width:100%}}
+@media (min-width:601px){.ok-by{display:none}}
+@media (max-width:600px){.oktbl td .acts .btn{white-space:normal;max-width:104px}.kid.sorow{grid-template-columns:1fr 1fr auto}.kid.sorow>.so-i{grid-column:1/-1}.oktbl:not(.tick) :is(th,td):nth-child(1),.oktbl.tick :is(th,td):nth-child(2){display:none}.brkrow{grid-template-columns:1fr 1fr}.brkrow>input{grid-column:1/-1}.exrow .exn{flex:1 1 100%;width:100%}}
 </style>
 </head>
 <body>
@@ -655,7 +656,9 @@ button.itb{cursor:pointer}.itb.given{color:var(--ok);background:color-mix(in srg
     <button data-act="nav" data-view="exam" data-perm="examView"><span class="ni"><svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 22l5-3 5 3-1.500-8M9.800 9l1.700 1.700L14.500 7.500"/></svg>Exams &amp; activities</span></button>
     <button data-act="nav" data-view="students" data-perm="students"><span class="ni"><svg viewBox="0 0 24 24"><path d="M12 4 2 9l10 5 10-5z"/><path d="M6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5M22 9v6"/></svg>Students</span></button>
     <button data-act="nav" data-view="staff" data-perm="teachers"><span class="ni"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg>Teachers &amp; staff</span></button>
-    <button data-act="nav" data-view="money" data-perm="money"><span class="ni"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M16 15h2"/></svg>Money</span></button>
+    <button data-act="nav" data-view="money" data-perm="money"><span class="ni"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M16 15h2"/></svg>Money</span><span class="badge" id="b-mon"></span></button>
+    <button data-act="nav" data-view="stock" data-perm="stockView"><span class="ni"><svg viewBox="0 0 24 24"><path d="M12 3l9 4.500v9L12 21l-9-4.500v-9z"/><path d="M3 7.500l9 4.500 9-4.500M12 12v9"/></svg>Stock &amp; orders</span><span class="badge" id="b-stk"></span></button>
+    <button data-act="nav" data-view="okay" data-perm="okay"><span class="ni"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.500-3.300 7.800-8 9-4.700-1.200-8-4.500-8-9V6z"/><path d="M8.500 12l2.500 2.500 4.500-5"/></svg>Approvals</span><span class="badge" id="b-ok"></span></button>
     <button data-act="nav" data-view="reports" data-perm="reports"><span class="ni"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M8 17V11M13 17V7M18 17v-4"/></svg>Reports</span></button>
     <button data-act="nav" data-view="activity" data-perm="activity"><span class="ni"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Activity log</span></button>
     <button data-act="nav" data-view="jobs" data-perm="jobs"><span class="ni"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>Job enquiries</span><span class="badge soft" id="b-job"></span></button>
@@ -704,6 +707,8 @@ button.itb{cursor:pointer}.itb.given{color:var(--ok);background:color-mix(in srg
 <script src="learn.js"></script>
 <script src="exams.js"></script>
 <script src="dayreports.js"></script>
+<script src="stock.js"></script>
+<script src="approve.js"></script>
 <script src="share.js"></script>
 <script src="vouchers.js"></script>
 <script src="messages.js"></script>

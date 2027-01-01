@@ -11,10 +11,10 @@ const REPORT_TABS = [
   ["classes", "Classes & seats"], ["lost", "Lost families"], ["areas", "Areas & transport"], ["nextyear", "Next-year pool"],
   ["quality", "Data quality"], ["timing", "Enquiry timing"], ["register", "Enquiry register"],
   ["profit", "Income & expenses"], ["feecol", "Fees collected"], ["feedue", "Fees due"], ["spending", "Expenses"], ["accounts", "Accounts"],
-  ["attend", "Student attendance"], ["staffatt", "Staff attendance"], ["leave", "Leave"], ["timetable", "Timetable & substitutes"], ["subjects", "Subjects & teachers"], ["syllabus", "Syllabus progress"], ["items", "Books & uniforms"], ["exams", "Exams & grades"]
+  ["attend", "Student attendance"], ["staffatt", "Staff attendance"], ["leave", "Leave"], ["timetable", "Timetable & substitutes"], ["subjects", "Subjects & teachers"], ["syllabus", "Syllabus progress"], ["items", "Books & uniforms"], ["stock", "Stock & supplier orders"], ["exams", "Exams & grades"]
 ];
 const REPORT_GROUPS = [["Summary", ["overview", "trends", "register"]], ["Follow-up & visits", ["followup", "visits", "pipeline", "staff", "timing"]],
-  ["Marketing", ["sources", "campaigns", "areas"]], ["Admissions", ["classes", "forecast", "lost", "nextyear"]], ["Money", ["profit", "feecol", "feedue", "spending", "accounts"]], ["School day", ["attend", "staffatt", "leave", "timetable"]], ["Learning & items", ["subjects", "syllabus", "exams", "items"]], ["Data check", ["quality"]]];
+  ["Marketing", ["sources", "campaigns", "areas"]], ["Admissions", ["classes", "forecast", "lost", "nextyear"]], ["Money", ["profit", "feecol", "feedue", "spending", "accounts"]], ["School day", ["attend", "staffatt", "leave", "timetable"]], ["Learning & items", ["subjects", "syllabus", "exams", "items", "stock"]], ["Data check", ["quality"]]];
 function repNav(){
   const groups = REPORT_GROUPS.map(([g, keys]) => [g, keys.map(k => repTabs().find(t => t[0] === k)).filter(Boolean)]).filter(g => g[1].length);
   if (isMobile()) return `<label class="flabel setpick noprint">Report<select data-ui="repTab">${groups.map(([g, T]) => `<optgroup label="${esc(g)}">${T.map(([k, l]) => `<option value="${k}" ${k === ui.repTab ? "selected" : ""}>${esc(l)}</option>`).join("")}</optgroup>`).join("")}</select></label>`;
@@ -752,7 +752,7 @@ function buildPdfDoc(all){
   drillReg.clear();   // links made while building the PDF are not needed
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(s.schoolName)} – ${esc(title)} – ${esc(todayISO())}</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <style>${PDF_CSS.replace("__FOOT__", foot).replace("size:A4;", !all && ["register", "feecol", "feedue", "spending", "attend", "staffatt", "leave", "timetable", "subjects", "syllabus", "items", "exams"].includes(ui.repTab) ? "size:A4 landscape;" : "size:A4;")}</style></head><body>
+  <style>${PDF_CSS.replace("__FOOT__", foot).replace("size:A4;", !all && ["register", "feecol", "feedue", "spending", "attend", "staffatt", "leave", "timetable", "subjects", "syllabus", "items", "exams", "stock"].includes(ui.repTab) ? "size:A4 landscape;" : "size:A4;")}</style></head><body>
   <div class="cover"><div class="lg">${logo}</div><div><h1>${esc(s.schoolName)}</h1><div class="sub">${esc(title)}</div></div></div>
   <div class="meta"><div><b>Period</b>${esc(period)}</div><div><b>Compared with</b>${c.hasPrev && (all || !["feedue", "accounts", ...DAY_REPS.slice(2)].includes(ui.repTab)) ? esc("the " + c.prevLabel) : "—"}</div><div><b>Prepared by</b>${esc(meName() || "—")}</div><div><b>Printed</b>${esc(printed)}</div></div>
   ${all ? `<div class="card"><h2>Contents</h2><div class="toc">${tabs.map(([, l], i) => `<div><span>${i + 1}</span>${esc(l)}</div>`).join("")}</div></div>` : ""}

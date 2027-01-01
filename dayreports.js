@@ -2,10 +2,10 @@
 /* =====================================================================
    REPORTS about attendance, leave and the timetable (same frame as reports.js: period, Excel and PDF)
    ===================================================================== */
-const DAY_REPS = ["attend", "staffatt", "leave", "timetable", "subjects", "syllabus", "items", "exams"];
+const DAY_REPS = ["attend", "staffatt", "leave", "timetable", "subjects", "syllabus", "items", "exams", "stock"];
 const isDayRep = k => DAY_REPS.includes(k);
 // every filter: what can be chosen, the first entry = everything
-const DR_USES = { attend: ["dr_g", "dr_s"], staffatt: ["dr_role", "dr_p"], leave: ["dr_who", "dr_p", "dr_type", "dr_st"], timetable: ["dr_g", "dr_p"], subjects: ["dr_g", "dr_p"], syllabus: ["dr_y", "dr_g", "dr_sub", "dr_p", "dr_late"], items: ["dr_y", "dr_g", "dr_item", "dr_got"], exams: ["dr_g", "dr_s", "dr_esub", "dr_et", "dr_term"] };
+const DR_USES = { attend: ["dr_g", "dr_s"], staffatt: ["dr_role", "dr_p"], leave: ["dr_who", "dr_p", "dr_type", "dr_st"], timetable: ["dr_g", "dr_p"], subjects: ["dr_g", "dr_p"], syllabus: ["dr_y", "dr_g", "dr_sub", "dr_p", "dr_late"], items: ["dr_y", "dr_g", "dr_item", "dr_got"], exams: ["dr_g", "dr_s", "dr_esub", "dr_et", "dr_term"], stock: ["dr_sg", "dr_sn", "dr_sup"] };
 const attGroups = () => sortGroups([...groupsOn(todayISO()), ...recsOf("att").map(grp_), ...classTTs().map(grp_), ...recsOf("syl").map(grp_), ...recsOf("assess").map(grp_)]);
 const DR_OPT = {
   dr_g: () => ["Class", ["", "All classes"], ...attGroups().map(g => [g, grpName_(g)])],
@@ -21,6 +21,9 @@ const DR_OPT = {
   dr_esub: () => ["Subject", ["", "All subjects"], ...same([...new Set(recsOf("assess").map(x => x.subject).filter(Boolean))].sort())],
   dr_et: () => ["Type", ["", "All types"], ...same([...new Set(recsOf("assess").map(x => x.etype))])],
   dr_term: () => ["Term", ["", "All terms"], ...same([...new Set([...terms(), ...recsOf("assess").map(x => x.term)].filter(Boolean))])],
+  dr_sg: () => ["Group", ["", "All groups"], ...same([...new Set(recsOf("stock").map(s => s.group))])],
+  dr_sn: () => ["Item", ["", "All items"], ...same([...new Set(stockItems(true).filter(s => !ui.dr_sg || s.group === ui.dr_sg).map(s => s.name))])],
+  dr_sup: () => ["Supplier", ["", "All suppliers"], ...same([...new Set(recsOf("order").map(o => o.supplier))].sort())],
   dr_item: () => ["Item", ["", "All items"], ...same(itemTypes().map(t => t.name))],
   dr_got: () => ["Show", ["", "Everyone"], ["open", "Something is missing"], ["ok", "Has everything"]]
 };
@@ -31,7 +34,7 @@ const NO_DATES = ["subjects", "syllabus", "items"];      // these show how thing
 // reports never look at days that have not come yet; "All time" starts with the first record
 function dayCtx(k, c){
   if (NO_DATES.includes(k)) return Object.assign({}, c, { k, hasPrev: false });
-  const D = { attend: () => recsOf("att").map(r => r.date), staffatt: () => recsOf("satt").filter(r => !r.part).map(r => r.date), leave: () => recsOf("leave").map(l => l.from), timetable: () => recsOf("sub").map(s => s.date), exams: () => recsOf("assess").map(x => x.date) }[k]().sort(), first = D[0] || c.t;
+  const D = { attend: () => recsOf("att").map(r => r.date), staffatt: () => recsOf("satt").filter(r => !r.part).map(r => r.date), leave: () => recsOf("leave").map(l => l.from), timetable: () => recsOf("sub").map(s => s.date), exams: () => recsOf("assess").map(x => x.date), stock: () => [...stockLog().map(m => m.date), ...recsOf("order").map(o => o.date)] }[k]().sort(), first = D[0] || c.t;
   const from = ui.rep === "all" ? first : c.from, to = c.to > c.t && k !== "leave" ? c.t : ui.rep === "all" ? [c.t, D[D.length - 1] || ""].sort()[1] : c.to;
   return Object.assign({}, c, { k, from, to, first, inR: x => !!x && x >= from && x <= to });
 }
@@ -157,5 +160,5 @@ function repExams(c){
     ${W.length ? card("Activities graded in words", dtbl(["Date", "Title", "Student", "Grade", "Note"], W.flatMap(x => Object.keys(x.marks || {}).filter(i => (!sid || i === sid) && recById(i)).map(i => [fmtDate(x.date), link(x), goPupil(recById(i)), markText(x, i), esc((markOf(x, i) || {}).n)])).slice(0, 400))) : ""}
     ${open.length ? card(`Marks missing (${open.length})`, dtbl(["Date", "Title", "Class", "Subject", "Missing"], open.slice(0, 200).map(([x, k]) => [fmtDate(x.date), link(x), esc(grpName_(grp_(x))), esc(x.subject), num(k.n - k.done)]))) : ""}`;
 }
-const DR_EMPTY = { exams: ["assess", "No exams or activities yet. Add them on the page Exams & activities."], subjects: ["subject", "No subjects yet. Add them on the page Subjects & syllabus."], syllabus: ["syl", "No syllabus yet. Add one on the page Subjects & syllabus."], items: ["student", "No students yet."], attend: ["att", "No attendance yet. Mark it on the page Attendance & leave."], staffatt: ["satt", "No staff attendance yet. Mark it on the page Attendance & leave."], leave: ["leave", "No leave recorded yet."], timetable: ["tt", "No timetable yet. Make it on the Timetable page."] };
-Object.assign(REPORTS, Object.fromEntries(Object.entries({ attend: repAttend, staffatt: repStaffAtt, leave: repLeave, timetable: repTimetable, subjects: repSubjects, syllabus: repSyllabus, items: repItems, exams: repExams }).map(([k, f]) => [k, c => recsOf(DR_EMPTY[k][0]).length ? f(dayCtx(k, c)) : `<div class="empty">${DR_EMPTY[k][1]}</div>`])));
+const DR_EMPTY = { stock: ["stock", "No stock items yet. Add them on the page Stock & orders."], exams: ["assess", "No exams or activities yet. Add them on the page Exams & activities."], subjects: ["subject", "No subjects yet. Add them on the page Subjects & syllabus."], syllabus: ["syl", "No syllabus yet. Add one on the page Subjects & syllabus."], items: ["student", "No students yet."], attend: ["att", "No attendance yet. Mark it on the page Attendance & leave."], staffatt: ["satt", "No staff attendance yet. Mark it on the page Attendance & leave."], leave: ["leave", "No leave recorded yet."], timetable: ["tt", "No timetable yet. Make it on the Timetable page."] };
+Object.assign(REPORTS, Object.fromEntries(Object.entries({ attend: repAttend, staffatt: repStaffAtt, leave: repLeave, timetable: repTimetable, subjects: repSubjects, syllabus: repSyllabus, items: repItems, exams: repExams, stock: c => repStock(c) }).map(([k, f]) => [k, c => recsOf(DR_EMPTY[k][0]).length ? f(dayCtx(k, c)) : `<div class="empty">${DR_EMPTY[k][1]}</div>`])));

@@ -5,10 +5,10 @@
    here they only decide what is shown. tests.html compares the two lists.
    A role is a list of permission keys. "v2" in a saved list marks the detailed keys used since December 2026.
    ===================================================================== */
-const REPORT_KEYS = ["overview", "trends", "register", "followup", "visits", "pipeline", "staff", "timing", "sources", "campaigns", "areas", "classes", "forecast", "lost", "nextyear", "quality", "profit", "feecol", "feedue", "spending", "accounts", "attend", "staffatt", "leave", "timetable", "subjects", "syllabus", "items", "exams"];
+const REPORT_KEYS = ["overview", "trends", "register", "followup", "visits", "pipeline", "staff", "timing", "sources", "campaigns", "areas", "classes", "forecast", "lost", "nextyear", "quality", "profit", "feecol", "feedue", "spending", "accounts", "attend", "staffatt", "leave", "timetable", "subjects", "syllabus", "items", "exams", "stock"];
 // reports about money need the matching money permission; all others need enquiries
 const MONEY_REPORTS = { rep_profit: ["accView"], rep_feecol: ["feesView"], rep_feedue: ["feesView"], rep_spending: ["expView"], rep_accounts: ["accView"] };
-const SCHOOL_REPORTS = { rep_attend: ["attView"], rep_staffatt: ["sattView"], rep_leave: ["leaveView"], rep_timetable: ["ttView"], rep_subjects: ["ttView"], rep_syllabus: ["sylView"], rep_items: ["itemView"], rep_exams: ["examView"] };
+const SCHOOL_REPORTS = { rep_attend: ["attView"], rep_staffatt: ["sattView"], rep_leave: ["leaveView"], rep_timetable: ["ttView"], rep_subjects: ["ttView"], rep_syllabus: ["sylView"], rep_items: ["itemView"], rep_exams: ["examView"], rep_stock: ["stockView"] };
 const ALL_REPORTS = REPORT_KEYS.map(k => "rep_" + k), LEAD_REPORTS = ALL_REPORTS.filter(k => !(k in MONEY_REPORTS) && !(k in SCHOOL_REPORTS));
 const LEAD_SCOPES = ["viewAll", "leads", "social"];     // the widest one wins
 const MONEY_VIEWS = ["feesView", "expView", "accView"];
@@ -32,14 +32,14 @@ const ACCESS = [
     ["attMark", "Mark student attendance and student leave", 2, ["attView"]], ["sattMark", "Mark staff attendance", 2, ["sattView"]], ["leaveOwn", "Ask for own leave (needs a login linked to the staff member)", 2], ["leaveOk", "Record, approve and refuse staff leave", 2, ["leaveView"]], ["subSet", "Choose substitute teachers", 2, ["ttView"]],
     ["ttEdit", "Change subjects, their teachers, timetables, extra classes and when teachers are available", 3, ["ttView"]], ["calEdit", "Change the school calendar (holidays, exams, events)", 3, ["attView", "ttView"]],
     ...["attend", "staffatt", "leave", "timetable"].map(k => ["rep_" + k, "rep_" + k, 1, SCHOOL_REPORTS["rep_" + k]])] },
-  { key: "learn", title: "Syllabus, exams, books & uniforms", perms: [
+  { key: "learn", title: "Syllabus, exams, books, uniforms & stock", perms: [
     ["sylView", "See the syllabus and its progress", 1], ["itemView", "See which books and uniforms students got", 1, ["students"]],
     ["examView", "See exams, activities, marks and report cards", 1],
-    ["sylMark", "Update the progress of the syllabus", 2, ["sylView"]], ["itemGive", "Mark books and uniforms as given", 2, ["itemView"]],
+    ["sylMark", "Update the progress of the syllabus", 2, ["sylView"]], ["itemGive", "Mark books and uniforms as given", 2, ["itemView"]], ["stockView", "See the stock and the orders from suppliers", 1], ["stockEdit", "Enter stock, what was given out, and orders (the Admin approves it)", 2, ["stockView"]],
     ["examMark", "Enter marks and grades", 2, ["examView"]], ["examEdit", "Add, change and delete exams and activities", 3, ["examView"]],
     ["sylEdit", "Add, change and delete a syllabus", 3, ["sylView"]],
-    ...["subjects", "syllabus", "items", "exams"].map(k => ["rep_" + k, "rep_" + k, 1, SCHOOL_REPORTS["rep_" + k]])] },
-  { key: "money", title: "Money", perms: [
+    ...["subjects", "syllabus", "items", "exams", "stock"].map(k => ["rep_" + k, "rep_" + k, 1, SCHOOL_REPORTS["rep_" + k]])] },
+  { key: "money", title: "Money (what anyone but the Admin enters waits for the Admin's approval)", perms: [
     ["feesView", "See students' fees, receipts and who owes", 1], ["expView", "See expenses", 1], ["accView", "See account balances and the cash book (shows every payment)", 1], ["useSign", "Print vouchers with the school's signature and stamp", 1, MONEY_VIEWS],
     ["feeAdd", "Collect fees and give receipts", 2, ["feesView"]], ["feeSet", "Set a student's fees and discounts", 2, ["feesView"]], ["expAdd", "Record expenses (salaries also need “See salaries”)", 2, ["expView"]],
     ["incomeAdd", "Record other income", 2, ["accView"]], ["transfer", "Deposit, withdraw and move money between accounts", 2, ["accView"]], ["payPast", "Record payments with an earlier date", 2, ["feeAdd", "refund", "expAdd", "incomeAdd", "transfer"]], ["numEdit", "Type a voucher number by hand", 2, ["feeAdd", "refund", "expAdd", "incomeAdd", "transfer"]],
@@ -55,10 +55,10 @@ const permLabel = k => k.startsWith("rep_") ? (k in MONEY_REPORTS || k in SCHOOL
 const LEAD_PAGES = ["leadFee", "followups", "visits", "seats", "jobs"], REPS_NO_SEATS = LEAD_REPORTS.filter(k => k !== "rep_classes");
 const ROLES = {
   Admin:      ["settings", "users", ...ALL_PERMS.filter(k => k !== "leads" && k !== "social")],
-  Manager:    ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "bulk", "import", "export", "delete", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "stuExport", "stuDelete", "teachers", "staffAdd", "staffEdit", "staffDelete", "attView", "attMark", "sattView", "sattMark", "leaveView", "leaveOk", "ttView", "subSet", "ttEdit", "calEdit", "sylView", "sylMark", "sylEdit", "itemView", "itemGive", "examView", "examMark", "examEdit", ...LEAD_REPORTS, ...Object.keys(SCHOOL_REPORTS), "repPdf", "repExport", "activity", "actExport"],
+  Manager:    ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "bulk", "import", "export", "delete", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "stuExport", "stuDelete", "teachers", "staffAdd", "staffEdit", "staffDelete", "attView", "attMark", "sattView", "sattMark", "leaveView", "leaveOk", "ttView", "subSet", "ttEdit", "calEdit", "sylView", "sylMark", "sylEdit", "itemView", "itemGive", "stockView", "stockEdit", "examView", "examMark", "examEdit", ...LEAD_REPORTS, ...Object.keys(SCHOOL_REPORTS), "repPdf", "repExport", "activity", "actExport"],
   Counsellor: ["leads", ...LEAD_PAGES, "leadAdd", "edit", "bulk", ...LEAD_REPORTS, "repPdf"],
-  Reception:  ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "attView", "attMark", "ttView", "sylView", "itemView", "itemGive", "rep_items"],
-  Accountant: ["students", "stuContact", "parentMsg", "stuExport", "teachers", "salary", "feesView", "expView", "accView", "useSign", "feeAdd", "feeSet", "expAdd", "incomeAdd", "transfer", "payPast", "numEdit", "refund", "planEdit", "moneyExport", ...Object.keys(MONEY_REPORTS), "sattView", "leaveView", "rep_staffatt", "rep_leave", "repPdf", "repExport"],
+  Reception:  ["viewAll", ...LEAD_PAGES, "leadAdd", "edit", "assign", "students", "stuContact", "parentMsg", "stuAdd", "stuEdit", "stuImport", "attView", "attMark", "ttView", "sylView", "itemView", "itemGive", "stockView", "rep_items"],
+  Accountant: ["students", "stuContact", "parentMsg", "stuExport", "teachers", "salary", "feesView", "expView", "accView", "useSign", "feeAdd", "feeSet", "expAdd", "incomeAdd", "transfer", "payPast", "numEdit", "refund", "planEdit", "moneyExport", ...Object.keys(MONEY_REPORTS), "stockView", "stockEdit", "rep_stock", "sattView", "leaveView", "rep_staffatt", "rep_leave", "repPdf", "repExport"],
   Teacher:    ["stuOwn", "attView", "attMark", "leaveOwn", "ttView", "sylView", "sylMark", "sylEdit", "examView", "examMark", "examEdit"],
   Salesman:   ["leads", "leadFee", "followups", "visits", "leadAdd", "edit", "leaveOwn"],
   HR:         ["teachers", "staffAdd", "staffEdit", "salary", "sattView", "sattMark", "leaveView", "leaveOk", "leaveOwn", "ttView", "subSet", "rep_staffatt", "rep_leave", "rep_timetable", "repPdf", "repExport"],
