@@ -537,7 +537,13 @@ function staffForm(id){
    FEES: structure per class, and each student's fees
    ===================================================================== */
 const lineRow = (x = {}) => `<div class="kid line"><input type="text" class="ln-n" placeholder="e.g. Tuition – term 1" value="${esc(x.name)}" aria-label="Fee name"><input type="text" class="ln-a" inputmode="decimal" placeholder="Amount" value="${x.amount ? esc(x.amount) : ""}" aria-label="Amount"><input type="date" class="ln-d" value="${esc(x.due)}" aria-label="Due date"><button type="button" class="x" data-act="bill-line-rm" aria-label="Remove">×</button></div>`;
-const linesEditor = lines => `<div class="full"><span class="flabel">Fees and when they are due (no date = due now)</span><div id="lines">${(lines.length ? lines : [{}]).map(lineRow).join("")}</div><button type="button" class="btn sm" data-act="bill-line" style="margin-top:6px">+ Add a line</button></div>`;
+// the fee structure: every line can be moved up and down
+const planRow = x => lineRow(x).replace('<div class="kid line">', '<div class="kid line mv">').replace('<button type="button" class="x"', '<span class="ln-mv"><button type="button" class="btn sm" data-act="ln-move" data-by="-1" aria-label="Move up" title="Move up">↑</button><button type="button" class="btn sm" data-act="ln-move" data-by="1" aria-label="Move down" title="Move down">↓</button></span><button type="button" class="x"');
+function lineMove(b){
+  const r = b.closest(".line"), up = b.dataset.by === "-1", o = up ? r.previousElementSibling : r.nextElementSibling; if (!o) return;
+  if (up) o.before(r); else o.after(r); dlgDirty = true; b.focus(); r.scrollIntoView({ block: "nearest" });
+}
+const linesEditor = lines => `<div class="full"><span class="flabel">Fees and when they are due (no date = due now). ↑ ↓ change the order</span><div id="lines">${(lines.length ? lines : [{}]).map(x => planRow(x)).join("")}</div><button type="button" class="btn sm" data-act="bill-line" style="margin-top:6px">+ Add a line</button></div>`;
 // one student's fees: tick what applies, change the price if needed
 const pickRow = (x, on) => lineRow(x).replace('<div class="kid line">', `<div class="kid line pick"><input type="checkbox" class="ln-on" ${on ? "checked" : ""} aria-label="Use this fee">`)
   .replace('<button type="button" class="x"', '<button type="button" class="btn sm ln-dc" data-act="ln-disc">Discount</button><button type="button" class="x"')
@@ -580,7 +586,7 @@ function addMonths(){
   const out = []; let [y, m] = from.split("-").map(Number);
   while (`${y}-${pad(m)}` <= to && out.length < 24) { out.push({ name: `${g("n")} – ${MON[m - 1]} ${y}`, amount: a / 100, due: `${y}-${pad(m)}-${pad(day)}` }); if (++m > 12) { m = 1; y++; } }
   document.querySelectorAll("#lines .line").forEach(r => { if (!r.querySelector(".ln-a").value.trim()) r.remove(); });      // empty suggestions
-  $("#lines").insertAdjacentHTML("beforeend", out.map(lineRow).join("")); dlgDirty = true; toast(`${out.length} months added`);
+  $("#lines").insertAdjacentHTML("beforeend", out.map(x => planRow(x)).join("")); dlgDirty = true; toast(`${out.length} months added`);
 }
 const monthsBox = () => `<details class="full"><summary class="flabel" style="cursor:pointer">+ Add monthly fees (January, February, March…)</summary><div class="form" style="margin-top:8px"><label>Fee name<input type="text" id="mo-n" value="Tuition"></label><label>Amount per month<input type="text" id="mo-a" inputmode="decimal"></label><label>First month<input type="month" id="mo-from"></label><label>Last month<input type="month" id="mo-to"></label><label>Due on day<input type="number" id="mo-day" min="1" max="28" value="1"></label><div style="align-self:end"><button type="button" class="btn" data-act="bill-months">Add these months</button></div></div></details>`;
 function readLines(){
@@ -623,7 +629,7 @@ function billForm(sid, year, entry){
   const s = recById(sid); if (!s) return; year = year || curYear();
   const w = entry || (holds("bill") && waitOf(billId(sid, year))), wait = w && w.act !== "delete" ? w : null, real = recById(billId(sid, year)), old = wait ? wait.rec : real, p = recById(planId(year, old ? old.cls : s.cls)), at = real ? real.updatedAt : undefined, b = old || { lines: [], discount: "", discountNote: "" };
   // from the fee structure: everything due from the month the student joined is ticked, earlier months are shown but not ticked
-  const from = (s.joined || "").slice(0, 7), fresh = (q, all) => q.lines.filter(x => !b.lines.some(y => y.name === x.name)).map(x => [x, all && (!x.due || x.due.slice(0, 7) >= from)]);
+  const from = (s.joined || "").slice(0, 7), fresh = (q, all) => q.lines.filter(x => !b.lines.some(y => sameFee(x, y))).map(x => [x, all && (!x.due || x.due.slice(0, 7) >= from)]);
   const plans = recsOf("feeplan").filter(q => q.year === year).sort((x, y) => clsRank(x.cls) - clsRank(y.cls));
   formDialog(`Fees for ${esc(s.name)}`, `${wait ? `<div class="full note">${wait.status === "refused" ? `The Admin did not approve this: ${esc(wait.answer)}. Correct it and save to send it again.` : "These fees still wait for the Admin. What you save here changes the waiting entry."}</div>` : ""}${old ? `<div class="full note">${esc(year)} · ${esc(s.cls)}</div>` : `${field("Academic year", "year", year)}<div></div>`}
     ${!old && !p ? `<div class="full note">There is no fee structure for ${esc(s.cls)} in ${esc(year)}, so ${plans.length ? "choose another class or " : ""}enter the fees here.</div>` : ""}${plans.length > (p ? 1 : 0) ? pickF("Fee structure", "plan", [...(p ? [] : [["", "Choose…"]]), ...plans.map(q => [q.id, `${q.cls}, ${q.year}`])], p ? p.id : "", { full: true }) : ""}${linePicker([...b.lines.map(x => [x, true]), ...(p ? fresh(p, !old) : old ? [] : [[{}, true]])])}
@@ -657,6 +663,9 @@ const yearOfMonth = ym => { const y = yearOn(ym + "-01"); return y === yearOn(to
 // a student's fees as they will be once the waiting entries are approved
 const billsPlus = sid => { const m = new Map(recsOf("bill").filter(b => b.studentId === sid).map(b => [b.id, b])); recsOf("pend").forEach(p => { if (p.status === "waiting" && p.of === "bill" && p.rec && p.rec.studentId === sid) { if (p.act === "delete") m.delete(p.rid); else m.set(p.rid, p.rec); } }); return [...m.values()]; };
 const inMonth = (x, ym) => (x.due || "").slice(0, 7) === ym || x.name.endsWith(monthName(ym));
+// "Tuition – January" of the fee structure and "Tuition – Jan 2027" typed for the month are the same fee: nobody pays it twice
+const feeSlot = n => feeBase(n) === n || /[–-]\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|term|month|quarter|\d)[^–-]*$/i.test(n);
+const sameFee = (x, y) => lc(x.name) === lc(y.name) || (!!x.due && inMonth(y, x.due.slice(0, 7)) && lc(feeBase(x.name)) === lc(feeBase(y.name)) && feeSlot(x.name) && feeSlot(y.name));
 const monthSet = (sid, ym) => billsPlus(sid).some(b => (b.skip || []).includes(ym) || b.lines.some(x => inMonth(x, ym)));
 const monthPupils = ym => recsOf("student").filter(s => isIn(s) && (s.joined || "").slice(0, 7) <= ym).sort((a, b) => clsRank(a.cls) - clsRank(b.cls) || byName(a, b));
 const monthMiss = ym => monthPupils(ym).filter(s => !monthSet(s.id, ym));
@@ -673,38 +682,65 @@ function lastMonthly(sid, name, ym){
   const s = recById(sid), q = recById(planId(yearOfMonth(ym), s.cls)); return (q && q.lines.find(x => inMonth(x, ym) && lc(feeBase(x.name)) === lc(name))) || null;
 }
 const monthLine = (name, ym) => `${name} – ${monthName(ym)}`;
+const classPlan = (s, ym) => recById(planId(yearOfMonth(ym), s.cls));
+const monthShown = f => f.ym.value ? monthPupils(f.ym.value).filter(s => !f.mcls.value || s.cls === f.mcls.value) : [];
+// the fees of the fee structure that can be set for this month: due in it, or without a date
+function planFees(f){
+  const ym = f.ym.value, m = new Map(); new Set(monthShown(f).map(s => classPlan(s, ym)).filter(Boolean)).forEach(p => p.lines.forEach(x => { if (x.due && !inMonth(x, ym)) return; const k = lc(x.name), o = m.get(k) || { k, x, A: new Set(), C: [] }; o.A.add(cents(x.amount)); o.C.push(p.cls); m.set(k, o); }));
+  return [...m.values()];
+}
+function monthFees(f){
+  const box = $("#mffees"), old = new Map([...box.querySelectorAll(".mf-fee")].map(c => [c.value, c.checked])), same1 = box.dataset.ym === f.ym.value, L = planFees(f), ym = f.ym.value, all = new Set(monthShown(f).map(s => s.cls)).size; box.dataset.ym = ym;
+  box.innerHTML = L.map(({ k, x, A, C }) => { const v = [...A].sort((a, b) => a - b); return `<label class="mon"><input type="checkbox" class="mf-fee" value="${esc(k)}" ${(same1 && old.has(k) ? old.get(k) : !!x.due) ? "checked" : ""}><span>${esc(x.name)} <span class="hint">${x.due ? `due ${fmtDate(x.due)}` : "no date"}${C.length < all ? ` · only ${esc(C.join(", "))}` : ""}</span></span><span>${showC(v[0])}${v.length > 1 ? ` to ${showC(v[v.length - 1])}` : ""}</span></label>`; }).join("") || `<div class="empty">The fee structure has no fee for ${esc(monthName(ym) || "this month")}. Add it under Fee structure, or choose “Type a fee here” above.</div>`;
+}
+// the fees one student would get: n name, due, amount, d and w discount; got: has it already
+function monthFeesOf(s, f){
+  const ym = f.ym.value, B = billsPlus(s.id).flatMap(b => b.lines), row = (x, last, hint) => { const got = B.find(y => sameFee(x, y)), disc = last && cents(last.disc) && cents(last.disc) <= Math.max(cents(x.amount), cents(last.amount)); return { x, got, d: !got && disc ? last.disc : "", w: !got && disc ? last.why : "", hint: got ? "" : hint }; };
+  if (f.src.value === "hand") { const name = f.fname.value.trim(); if (!name) return []; const last = lastMonthly(s.id, name, ym); return [row({ name: monthLine(name, ym), due: ym + "-01", amount: last ? last.amount : "" }, last, "")]; }
+  const p = classPlan(s, ym), on = new Set([...document.querySelectorAll(".mf-fee:checked")].map(c => c.value)); if (!p) return [];
+  return p.lines.filter(x => on.has(lc(x.name)) && (!x.due || inMonth(x, ym))).map(x => { const last = x.due ? billsPlus(s.id).flatMap(b => b.lines).filter(y => y.due && y.due.slice(0, 7) < ym && lc(feeBase(y.name)) === lc(feeBase(x.name))).sort((a, b) => b.due.localeCompare(a.due))[0] : null; return row(x, last, last && cents(last.amount) !== cents(x.amount) ? `${showC(cents(last.amount))} last time` : ""); });
+}
 function monthRowsFor(f){
-  const ym = f.ym.value, name = f.fname.value.trim(), S = ym ? monthPupils(ym).filter(s => !f.mcls.value || s.cls === f.mcls.value) : [];
-  return S.map(s => {
-    const B = billsPlus(s.id), got = B.flatMap(b => b.lines).find(x => inMonth(x, ym) && lc(feeBase(x.name)) === lc(name)), none = B.some(b => (b.skip || []).includes(ym)), last = got || lastMonthly(s.id, name, ym), disc = last && cents(last.disc);
-    return `<label class="mon ${got ? "paid" : ""}"><input type="checkbox" class="mf-on" value="${esc(s.id)}" ${got ? "disabled" : none ? "" : "checked"} data-d="${disc ? last.disc : ""}" data-w="${disc ? esc(last.why) : ""}"><span>${esc(s.name)} <span class="hint">${esc(grpName_(grp_(s)))}${none && !got ? " · marked as no fee this month" : ""}${disc ? ` · ${showC(disc)} discount, ${esc(last.why)}` : ""}</span></span><span>${got ? `<span class="delta good">Set: ${showC(lineC(got))}</span>` : `<input type="text" inputmode="decimal" class="mf-a" value="${last ? esc(last.amount) : ""}" placeholder="Amount" aria-label="Amount for ${esc(s.name)}">`}</span></label>`;
+  const ym = f.ym.value, hand = f.src.value === "hand";
+  return monthShown(f).map(s => {
+    const L = monthFeesOf(s, f), todo = L.filter(x => !x.got), none = billsPlus(s.id).some(b => (b.skip || []).includes(ym)), many = L.length > 1;
+    const why = L.length ? "" : hand ? "Enter the name of the fee" : !classPlan(s, ym) ? `No fee structure for ${esc(s.cls)}` : document.querySelector(".mf-fee:checked") ? "Not in the fees of this class" : "Tick a fee above";
+    return `<label class="mon ${L.length && !todo.length ? "paid" : ""}"><input type="checkbox" class="mf-on" value="${esc(s.id)}" ${!todo.length ? "disabled" : none ? "" : "checked"}><span>${esc(s.name)} <span class="hint">${esc(grpName_(grp_(s)))}${none && todo.length ? " · marked as no fee this month" : ""}${todo.map(x => (x.hint ? ` · ${x.hint}` : "") + (x.d ? ` · ${showC(cents(x.d))} discount, ${esc(x.w)}` : "")).join("")}</span></span><span class="mf-c">${why ? `<span class="hint">${why}</span>` : L.map(({ x, got, d, w }) => `<span class="mf-l">${many ? `<span class="hint">${esc(x.name)}</span> ` : ""}${got ? `<span class="delta good">Set: ${showC(lineC(got))}</span>` : `<input type="text" inputmode="decimal" class="mf-a" value="${esc(x.amount)}" data-n="${esc(x.name)}" data-due="${esc(x.due || "")}" data-d="${d}" data-w="${esc(w)}" placeholder="Amount" aria-label="${esc(x.name)}, amount for ${esc(s.name)}">`}</span>`).join("")}</span></label>`;
   }).join("") || `<div class="empty">No students.</div>`;
 }
-const monthTicks = () => [...document.querySelectorAll(".mf-on:checked")].map(c => ({ c, s: recById(c.value), a: c.closest(".mon").querySelector(".mf-a") }));
-function monthSum(){ const o = $("#mfsum"), T = monthTicks(); if (o) o.innerHTML = `<b>${T.length} student${T.length === 1 ? "" : "s"} · ${showC(T.reduce((n, x) => n + Math.max(0, cents(x.a.value) - cents(x.c.dataset.d)), 0))}</b>`; }
-// the bill of that school year, with the change
-function putMonth(sid, ym, line){
-  const s = recById(sid), y = yearOfMonth(ym), id = billId(sid, y), w = holds("bill") && waitOf(id), b = w && w.act !== "delete" ? w.rec : recById(id) || { id, kind: "bill", studentId: sid, who: s.name, cls: s.cls, year: y, lines: [], discount: 0, discountNote: "" }, skip = (b.skip || []).filter(x => x !== ym);
-  saveRec(Object.assign({}, b, line ? { lines: [...b.lines, line].sort((p, q) => (p.due || "").localeCompare(q.due || "")), skip } : { skip: [...skip, ym].sort() }));
+const monthTicks = () => [...document.querySelectorAll(".mf-on:checked")].map(c => ({ c, s: recById(c.value), A: [...c.closest(".mon").querySelectorAll(".mf-a")] }));
+function monthSum(){ const o = $("#mfsum"), T = monthTicks(); if (o) o.innerHTML = `<b>${T.length} student${T.length === 1 ? "" : "s"} · ${showC(sumC(T.flatMap(x => x.A), a => Math.max(0, cents(a.value) - cents(a.dataset.d)) / 100))}</b>`; }
+// the bill of that school year, with the new fees; without fees: nothing to pay in this month
+function putMonth(sid, ym, L){
+  const s = recById(sid), y = yearOfMonth(ym), id = billId(sid, y), w = holds("bill") && waitOf(id), b = w && w.act !== "delete" ? w.rec : recById(id) || { id, kind: "bill", studentId: sid, who: s.name, cls: s.cls, year: y, lines: [], discount: 0, discountNote: "" }, skip = (b.skip || []).filter(x => x !== ym || (L && !L.some(l => inMonth(l, ym))));
+  saveRec(Object.assign({}, b, L ? { lines: [...b.lines, ...L].sort((p, q) => (p.due || "9").localeCompare(q.due || "9")), skip } : { skip: [...skip, ym].sort() }));
 }
 function monthForm(ym){
-  const t = todayISO(), names = [...new Set(["Tuition", ...recsOf("bill").concat(recsOf("feeplan")).flatMap(b => b.lines).filter(x => /\d{4}$/.test(x.name) && feeBase(x.name) !== x.name).map(x => feeBase(x.name))])], used = n => recsOf("bill").reduce((k, b) => k + b.lines.filter(x => feeBase(x.name) === n).length, 0);
+  const t = todayISO(), names = [...new Set(["Tuition", ...recsOf("bill").concat(recsOf("feeplan")).flatMap(b => b.lines).filter(x => x.due && feeSlot(x.name) && feeBase(x.name) !== x.name).map(x => feeBase(x.name))])], used = n => recsOf("bill").reduce((k, b) => k + b.lines.filter(x => feeBase(x.name) === n).length, 0);
   if (!recsOf("student").some(isIn)) { toast("Add students first"); return; }
-  const first = names.slice().sort((a, b) => used(b) - used(a))[0], lastDue = recsOf("bill").flatMap(b => b.lines).filter(x => x.due && feeBase(x.name) === first).sort((a, b) => b.due.localeCompare(a.due))[0];
-  const f = formDialog("Set monthly fees", `${field("Month *", "ym", ym || (monthGaps()[0] || {}).ym || t.slice(0, 7), { type: "month" })}${field("Fee *", "fname", first, { attrs: 'list="dl-mf" maxlength="80" autocomplete="off"' })}<datalist id="dl-mf">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist>
-    ${field(`Same amount for all ticked (${esc(db.settings.currency)})`, "all", "", { attrs: 'inputmode="decimal" autocomplete="off" placeholder="Leave empty to keep each amount"' })}${field("Due on day", "day", lastDue ? +lastDue.due.slice(8) : 5, { type: "number", attrs: 'min="1" max="28"' })}
-    ${pickF("Class", "mcls", [["", "All classes"], ...same(list(db.settings.classes))], "")}<div></div>
-    <div class="full"><div class="reghead"><span class="flabel">Students at school. The amount is what each one had last time; change it where needed</span><span class="acts"><button type="button" class="btn sm" data-act="mf-tick" data-on="1">All</button><button type="button" class="btn sm" data-act="mf-tick">None</button></span></div><div class="monlist" id="mfl" style="max-height:340px"></div><p id="mfsum" style="margin:10px 0 0"></p></div>`, "Save the fees", v => {
-    const T = monthTicks(), day = Math.floor(+v.day); if (!/^\d{4}-\d\d$/.test(v.ym)) return "Please choose the month."; if (!v.fname) return "Please enter the name of the fee."; if (!(day >= 1 && day <= 28)) return "The due day must be from 1 to 28."; if (!T.length) return "Tick at least one student.";
-    const bad = T.find(x => !(cents(x.a.value) > 0)); if (bad) { bad.a.focus(); return `Enter an amount for ${bad.s.name}, or untick the name.`; }
-    const over = T.find(x => cents(x.c.dataset.d) > cents(x.a.value)); if (over) return `The discount of ${over.s.name} is more than the fee. Set this student's fees on the student page.`;
-    const high = T.find(x => { const b = billsPlus(x.s.id).find(y => y.id === billId(x.s.id, yearOfMonth(v.ym))), d = b ? discC(b) : 0; return cents(x.c.dataset.d) && d + cents(x.c.dataset.d) > Math.max(myLimit("discount"), d); }); if (high) return `With this month ${high.s.name} gets more discount than your role can give in one year. Untick the name and ask the Admin.`;
-    const twice = T.find(x => billsPlus(x.s.id).some(b => b.lines.some(y => inMonth(y, v.ym) && lc(feeBase(y.name)) === lc(v.fname)))); if (twice) return `${twice.s.name} already has this fee. Close this and open it again.`;
-    T.forEach(x => putMonth(x.s.id, v.ym, Object.assign({ name: monthLine(v.fname, v.ym), amount: cents(x.a.value) / 100, due: `${v.ym}-${pad(day)}` }, cents(x.c.dataset.d) ? { disc: cents(x.c.dataset.d) / 100, why: x.c.dataset.w } : {})));
+  ym = ym || (monthGaps()[0] || {}).ym || t.slice(0, 7);
+  const first = names.slice().sort((a, b) => used(b) - used(a))[0], lastDue = recsOf("bill").flatMap(b => b.lines).filter(x => x.due && feeBase(x.name) === first).sort((a, b) => b.due.localeCompare(a.due))[0], plan = recsOf("feeplan").some(p => p.year === yearOfMonth(ym) && p.lines.some(x => inMonth(x, ym)));
+  const f = formDialog("Set monthly fees", `${field("Month *", "ym", ym, { type: "month" })}${pickF("Class", "mcls", [["", "All classes"], ...same(list(db.settings.classes))], "")}
+    ${pickF("Take the fees from", "src", [["plan", "Fee structure"], ["hand", "Type a fee here"]], plan ? "plan" : "hand", { full: true })}
+    <div class="full mf-plan"><span class="flabel">Fees to set</span><div class="monlist" id="mffees"></div></div>
+    ${field("Fee *", "fname", first, { attrs: 'list="dl-mf" maxlength="80" autocomplete="off"' })}<datalist id="dl-mf">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist>${field("Due on day", "day", lastDue ? +lastDue.due.slice(8) : 5, { type: "number", attrs: 'min="1" max="28"' })}
+    ${field(`Same amount for all ticked (${esc(db.settings.currency)})`, "all", "", { full: true, attrs: 'inputmode="decimal" autocomplete="off" placeholder="Leave empty to keep each amount"' })}
+    <div class="full"><div class="reghead"><span class="flabel" id="mfhow"></span><span class="acts"><button type="button" class="btn sm" data-act="mf-tick" data-on="1">All</button><button type="button" class="btn sm" data-act="mf-tick">None</button></span></div><div class="monlist" id="mfl" style="max-height:340px"></div><p id="mfsum" style="margin:10px 0 0"></p></div>`, "Save the fees", v => {
+    const hand = v.src === "hand", T = monthTicks(), day = Math.floor(+v.day); if (!/^\d{4}-\d\d$/.test(v.ym)) return "Please choose the month."; if (hand && !v.fname) return "Please enter the name of the fee."; if (hand && !(day >= 1 && day <= 28)) return "The due day must be from 1 to 28."; if (!T.length) return "Tick at least one student.";
+    for (const x of T) {
+      x.L = x.A.map(a => Object.assign({ name: a.dataset.n, amount: cents(a.value) / 100, due: hand ? `${v.ym}-${pad(day)}` : a.dataset.due }, cents(a.dataset.d) ? { disc: cents(a.dataset.d) / 100, why: a.dataset.w } : {}));
+      const bad = x.A.find(a => !(cents(a.value) > 0)); if (bad) { bad.focus(); return `Enter an amount for ${x.s.name}, or untick the name.`; }
+      if (x.L.some(l => cents(l.disc) > cents(l.amount))) return `The discount of ${x.s.name} is more than the fee. Set this student's fees on the student page.`;
+      const b = billsPlus(x.s.id).find(y => y.id === billId(x.s.id, yearOfMonth(v.ym))), d = b ? discC(b) : 0, n = sumC(x.L, l => l.disc); if (n && d + n > Math.max(myLimit("discount"), d)) return `With this month ${x.s.name} gets more discount than your role can give in one year. Untick the name and ask the Admin.`;
+      if (x.L.some(l => billsPlus(x.s.id).some(y => y.lines.some(z => sameFee(l, z))))) return `${x.s.name} already has this fee. Close this and open it again.`;
+    }
+    T.forEach(x => putMonth(x.s.id, v.ym, x.L));
     closeDialog(); done(`${monthName(v.ym)}: fee set for ${T.length} student${T.length === 1 ? "" : "s"}`);
   }, `<button type="button" class="btn" data-act="mf-none">No fee this month</button>`);
-  const draw = () => { $("#mfl").innerHTML = monthRowsFor(f); monthSum(); };
-  ["ym", "fname", "mcls"].forEach(k => f[k].addEventListener("change", draw)); f.all.addEventListener("input", () => { if (f.all.value.trim()) document.querySelectorAll(".mf-on:checked").forEach(c => { c.closest(".mon").querySelector(".mf-a").value = f.all.value.trim(); }); monthSum(); });
+  const rows = () => { $("#mfl").innerHTML = monthRowsFor(f); monthSum(); }, draw = () => {
+    const hand = f.src.value === "hand"; ["fname", "day", "all"].forEach(k => { f[k].closest("label").style.display = hand ? "" : "none"; }); document.querySelector(".mf-plan").style.display = hand ? "none" : "";
+    $("#mfhow").textContent = hand ? "Students at school. The amount is what each one had last time; change it where needed" : "Students at school. The amount comes from the fee structure of the class; change it where needed"; if (!hand) monthFees(f); rows(); };
+  ["ym", "fname", "mcls", "src"].forEach(k => f[k].addEventListener("change", draw)); $("#mffees").addEventListener("change", rows); f.all.addEventListener("input", () => { if (f.all.value.trim()) monthTicks().forEach(x => x.A.forEach(a => { a.value = f.all.value.trim(); })); monthSum(); });
   $("#mfl").addEventListener("input", monthSum); draw();
 }
 function monthNone(){
@@ -785,7 +821,7 @@ function moneyBook(){
 function moneyPlans(){
   const year = ui.mo_year || curYear(), P = recsOf("feeplan").filter(p => p.year === year).sort((a, b) => clsRank(a.cls) - clsRank(b.cls)), edit = can("planEdit");
   const S = recsOf("student").filter(isIn), miss = S.filter(s => !hasBill(s.id, year)).length;
-  return `<div class="filters fb open">${pickU("mo_year", "Academic year", [...(schoolYears().includes(year) ? [] : [[year, year]]), ...schoolYears().map(y => [y === curYear() ? "" : y, y])])}${edit ? `<button class="btn" data-act="plan-edit">+ New fee structure</button>` : ""}</div>
+  return `<div class="filters fb open">${pickU("mo_year", "Academic year", [...(schoolYears().includes(year) ? [] : [[year, year]]), ...schoolYears().map(y => [y === curYear() ? "" : y, y])])}${edit ? `<button class="btn" data-act="plan-edit">+ New fee structure</button>` : ""}${can("feeSet") && P.length ? `<button class="btn" data-act="mf-open">Set monthly fees</button>` : ""}</div>
     ${can("feeSet") && S.length && P.length && miss ? `<div class="note" style="margin-bottom:14px">${miss} of ${S.length} students have no ${esc(year)} fees yet. <button class="btn sm" data-act="bill-all" data-year="${esc(year)}">Give them the fees of their class</button></div>` : ""}
     ${P.length ? tbl(["Class", "Fees", "Total", ""], P.map(p => [`<b>${esc(p.cls)}</b>`, p.lines.map(x => `${esc(x.name)}: ${showC(cents(x.amount))}${x.due ? ` <span class="hint">due ${fmtDate(x.due)}</span>` : ""}`).join("<br>"), `<b>${showC(sumC(p.lines, x => x.amount))}</b>`, edit ? `<button class="btn sm" data-act="plan-edit" data-id="${p.id}">Change</button>` : ""])) : `<div class="empty">No fee structure for ${esc(year)} yet.</div>`}`;
 }
@@ -1079,7 +1115,8 @@ function schoolAction(act, el){
     case "adj-unpaid": $("#adj").insertAdjacentHTML("beforeend", adjRow({ name: `Unpaid leave, ${el.dataset.n} day${el.dataset.n === "1" ? "" : "s"}`, amount: -el.dataset.amount })); $("#unpaid").innerHTML = ""; dlgDirty = true; netPay(); return true;
     case "adj-add": $("#adj").insertAdjacentHTML("beforeend", adjRow({ minus: !!el.dataset.minus })); $("#adj .adj:last-child .aj-n").focus(); return true;
     case "adj-rm": el.closest(".adj").remove(); dlgDirty = true; netPay(); return true;
-    case "bill-line": $("#lines").insertAdjacentHTML("beforeend", $("#linesum") ? pickRow({}, true) : lineRow()); $("#lines .line:last-child input").focus(); return true;
+    case "ln-move": lineMove(el); return true;
+    case "bill-line": $("#lines").insertAdjacentHTML("beforeend", $("#linesum") ? pickRow({}, true) : planRow()); $("#lines .line:last-child input").focus(); return true;
     case "bill-line-rm": el.closest(".line").remove(); dlgDirty = true; lineSum(); return true;
     case "bill-all": billEveryone(el.dataset.year); return true;
     case "plan-edit": planForm(id); return true;
